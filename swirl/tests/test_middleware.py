@@ -65,13 +65,14 @@ def test_valid_token_passes_through():
 
 
 @pytest.mark.django_db
-def test_unknown_token_returns_403():
+def test_unknown_token_returns_401():
+    # 401, not 403: the client tells "sign in again" from "not allowed" by it.
     mw, get_response, _ = _middleware()
     req = _request(headers={'Authorization': 'Token nosuchtoken'})
 
     result = mw(req)
 
-    assert result.status_code == 403
+    assert result.status_code == 401
     get_response.assert_not_called()
 
 

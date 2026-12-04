@@ -84,6 +84,22 @@ class BackstageTokenMiddleware:
         return response
 
 
+def token_no_longer_valid():
+    """The answer to a token that is not, or is no longer, good: it is not on
+    file (the user signed out, on this device or another) or its account has
+    been deactivated.
+
+    That is "sign in again" (401), not "you may not do this" (403). Galaxy
+    signs the user out and shows the sign-in page on 401 and leaves the
+    session alone on 403, so a 403 here left the user on a page where every
+    request failed. A request with no credential at all, or a malformed
+    Authorization header, is still answered 403.
+    """
+    response = JsonResponse({'detail': 'Invalid token.'}, status=401)
+    response['WWW-Authenticate'] = 'Token'
+    return response
+
+
 class TokenMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
@@ -125,9 +141,11 @@ class TokenMiddleware:
         token = parts[1].strip()
         try:
             token_obj = Token.objects.get(key=token)
-            request.user = token_obj.user
         except Token.DoesNotExist:
-            return HttpResponseForbidden()
+            return token_no_longer_valid()
+        if not token_obj.user.is_active:
+            return token_no_longer_valid()
+        request.user = token_obj.user
         return self.get_response(request)
 
 class SpyglassAuthenticatorsMiddleware:
