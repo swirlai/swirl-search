@@ -113,6 +113,8 @@ SPECTACULAR_SETTINGS = {
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    # Before WhiteNoise, so static files (the Galaxy page) carry the frame policy too.
+    'swirl.frame_policy.FrameAncestorsMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -126,6 +128,9 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
+
+# Who may show SWIRL in a frame; sent by swirl.frame_policy.FrameAncestorsMiddleware.
+CSP_FRAME_ANCESTORS = ["'none'"]
 
 ROOT_URLCONF = 'swirl_server.urls'
 
