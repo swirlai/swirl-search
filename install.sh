@@ -10,6 +10,23 @@ if [ -f ".env" ]; then
 else
     echo "$PROG Copying: .env.dist -> .env"
     cp .env.dist .env
+    # The SECRET_KEY in .env.dist is the same in every copy of SWIRL. Give this
+    # installation its own. On failure the copied key stays and SWIRL says so
+    # at start-up.
+    if python - <<'PY'
+import re, secrets, sys
+path = '.env'
+text = open(path).read()
+new, count = re.subn(r'(?m)^SECRET_KEY=.*$', lambda m: 'SECRET_KEY=' + secrets.token_urlsafe(50), text, count=1)
+if count != 1:
+    sys.exit(1)
+open(path, 'w').write(new)
+PY
+    then
+        echo "$PROG Generated a new SECRET_KEY in .env"
+    else
+        echo "$PROG Warning: could not generate a SECRET_KEY; .env still has the one from .env.dist. Set your own."
+    fi
 fi
 
 if [ -f "db.sqlite3" ]; then
