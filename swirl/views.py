@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 from django.shortcuts import get_object_or_404, redirect, render
 from django.contrib.auth.models import User, Group
-from django.http import Http404, HttpResponseForbidden, FileResponse, JsonResponse, HttpResponse
+from django.http import Http404, HttpResponseBadRequest, HttpResponseForbidden, FileResponse, JsonResponse, HttpResponse
 from django.conf import settings
 from django.db import Error
 from django.shortcuts import render, redirect
@@ -237,10 +237,16 @@ class AuthenticatorViewSet(viewsets.ModelViewSet):
         return return_authenticators_list(request)
 
 def authenticators(request):
+    # The page and its form are for a signed-in user; a name that is not a
+    # configured authenticator is a bad request.
+    if not request.user.is_authenticated:
+        return redirect('/swirl/api-auth/login?next=/swirl/authenticators.html')
     if request.method == 'POST':
-        authenticator = request.POST.get('authenticator_name')
+        authenticator = SWIRL_AUTHENTICATORS_DISPATCH.get(request.POST.get('authenticator_name') or '')
+        if authenticator is None:
+            return HttpResponseBadRequest('Unknown authenticator.')
 
-        res = SWIRL_AUTHENTICATORS_DISPATCH.get(authenticator)().update_token(request)
+        res = authenticator().update_token(request)
         if res == True:
             return return_authenticators(request)
         return res
