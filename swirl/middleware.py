@@ -74,6 +74,15 @@ class BackstageTokenMiddleware:
             logger.error(f'BackstageTokenMiddleware: user mapping failed for {principal}: {err}')
             return self.invalid_token()
 
+        # An account an administrator deactivated is refused here as it is
+        # on the API-token path. The Backstage token itself is still valid at
+        # Backstage; is_active is SWIRL's own switch for the account.
+        if not request.user.is_active:
+            logger.warning(f'BackstageTokenMiddleware: token for a deactivated account: {principal}')
+            from django.contrib.auth.models import AnonymousUser
+            request.user = AnonymousUser()
+            return self.invalid_token()
+
         request.backstage_principal = principal
         logger.debug(f'BackstageTokenMiddleware: authenticated {principal} for {request.path}')
         return self.get_response(request)
