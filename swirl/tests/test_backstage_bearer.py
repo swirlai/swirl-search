@@ -287,6 +287,45 @@ def _run_middleware(request):
 @pytest.mark.django_db
 @backstage_on
 @responses.activate
+def test_middleware_refuses_a_deactivated_account(keys):
+    """Deactivating the mapped account in SWIRL stops it, for a user and for
+    the service identity, and reactivating it restores access."""
+    priv_pem, jwk = keys
+    _serve_jwks(jwk)
+    for user_ref in ('user:default/gone', None):
+        kwargs = {'user_ref': user_ref} if user_ref else {}
+        token = _mint_plugin_token(priv_pem, jwk['kid'], **kwargs)
+        mapped = get_or_create_backstage_user(authenticate_backstage_token(token))
+        User.objects.filter(pk=mapped.pk).update(is_active=False)
+        request = RequestFactory().get('/swirl/search/', HTTP_AUTHORIZATION=f'Bearer {token}')
+
+        response, seen = _run_middleware(request)
+
+        assert response.status_code == 401
+        assert 'principal' not in seen
+        assert request.backstage_principal is None
+        assert not request.user.is_authenticated
+
+        User.objects.filter(pk=mapped.pk).update(is_active=True)
+        response, seen = _run_middleware(
+            RequestFactory().get('/swirl/search/', HTTP_AUTHORIZATION=f'Bearer {token}'))
+        assert response.status_code == 200
+
+
+def test_drf_class_does_not_carry_a_deactivated_user():
+    from types import SimpleNamespace
+    from swirl.backstage_bearer import BackstagePrincipal, BackstagePrincipalAuthentication
+    principal = BackstagePrincipal.__new__(BackstagePrincipal)
+    inner = SimpleNamespace(backstage_principal=principal,
+                            user=SimpleNamespace(is_authenticated=True, is_active=False))
+    assert BackstagePrincipalAuthentication().authenticate(SimpleNamespace(_request=inner)) is None
+    inner.user.is_active = True
+    assert BackstagePrincipalAuthentication().authenticate(SimpleNamespace(_request=inner)) == (inner.user, principal)
+
+
+@pytest.mark.django_db
+@backstage_on
+@responses.activate
 def test_middleware_authenticates_a_valid_token(keys):
     priv_pem, jwk = keys
     _serve_jwks(jwk)
