@@ -1574,9 +1574,13 @@ def query_transform_form(request):
     return render(request, 'query_transform.html', {'form': form})
 
 @extend_schema(exclude=True)  # This excludes the entire viewset from Swagger documentation
-class BrandingConfigurationViewSet(viewsets.ModelViewSet):
+class BrandingConfigurationViewSet(viewsets.ViewSet):
     """
     fetch logos unconditionally from the upload
+
+    Read only: the list route is all there is. There is no model behind
+    it, so the create, update, delete and detail routes of a model viewset
+    had nothing to work on and ended in a server error.
     """
 
     def list(self, request):
