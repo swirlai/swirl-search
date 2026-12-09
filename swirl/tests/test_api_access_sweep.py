@@ -212,7 +212,6 @@ ANSWERS_WITHOUT_SIGN_IN = {   '/swirl/api-auth/login/': ['get', 'post', 'put'],
     '/swirl/microsoft-callback': ['get', 'post', 'put', 'patch', 'delete'],
     '/swirl/microsoft/update_token': ['post'],
     '/swirl/password_reset/': ['get'],
-    '/swirl/results/': ['post'],
     '/swirl/sapi/health/backstage/': ['get']}
 
 REFUSES_A_USER_WITHOUT_PERMISSIONS = [   '/swirl/aiproviders/',
