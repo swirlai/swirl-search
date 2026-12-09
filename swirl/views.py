@@ -1224,7 +1224,7 @@ class DetailSearchRagView(APIView):
 class ResultViewSet(viewsets.ModelViewSet):
     """
     API endpoint for managing Result objects, including Mixed Results
-    Use GET to list all, POST to create a new one.
+    Use GET to list all. Results are created by running a search.
     Add /<id>/ to DELETE, PUT or PATCH one.
     Add ?search_id=<search_id> to the base URL to view mixed results with the default mixer
     Add &result_mixer=<MixerName> to the above URL specify the result mixer to use
@@ -1237,6 +1237,9 @@ class ResultViewSet(viewsets.ModelViewSet):
     # same principal the search endpoint does.
     authentication_classes = [BackstagePrincipalAuthentication,
                               SessionAuthentication, BasicAuthentication]
+    # Results are written by a search, never through the API. The inherited
+    # create had no owner to give a row and ended in a server error.
+    http_method_names = ['get', 'put', 'patch', 'delete', 'head', 'options']
 
     def list(self, request):
         # check permissions
