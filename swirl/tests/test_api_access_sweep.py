@@ -206,16 +206,13 @@ ANSWERS_WITHOUT_SIGN_IN = {   '/swirl/api-auth/login/': ['get', 'post', 'put'],
     '/swirl/api-auth/logout/': ['post'],
     '/swirl/api/docs/': ['get'],
     '/swirl/api/schema/': ['get'],
-    '/swirl/branding/': ['post'],
-    '/swirl/branding/(?P<pk>[^/.]+)/': ['get', 'put', 'patch', 'delete'],
     '/swirl/callback/microsoft-callback': ['get', 'post', 'put', 'patch', 'delete'],
     '/swirl/error.html': ['get', 'post', 'put', 'patch', 'delete'],
     '/swirl/login/': ['post'],
     '/swirl/microsoft-callback': ['get', 'post', 'put', 'patch', 'delete'],
     '/swirl/microsoft/update_token': ['post'],
     '/swirl/password_reset/': ['get'],
-    '/swirl/sapi/health/backstage/': ['get'],
-    '/swirl/swirl-logout/': ['post']}
+    '/swirl/sapi/health/backstage/': ['get']}
 
 REFUSES_A_USER_WITHOUT_PERMISSIONS = [   '/swirl/aiproviders/',
     '/swirl/aiproviders/(?P<pk>[^/.]+)/',

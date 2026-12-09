@@ -289,12 +289,13 @@ class LogoutView(APIView):
         ]
     )
     def post(self, request):
-        auth_header = request.headers['Authorization']
-        token = auth_header.split(' ')[1]
-        token_obj = Token.objects.get(key=token)
-        token = Token.objects.get(user=token_obj.user)
-        if token:
-            token.delete()
+        # A request with no token, or one that is not known, has nothing to
+        # sign out of.
+        key = request.headers.get('Authorization', '').partition(' ')[2].strip()
+        token = Token.objects.filter(key=key).first() if key else None
+        if token is None:
+            return Response({'detail': 'A valid API token is required.'}, status=status.HTTP_401_UNAUTHORIZED)
+        token.delete()
         # The browser session can outlive this sign-out; do not leave the
         # user's identity-provider tokens in it.
         for key in ('user', 'token_cache', 'auth_flow'):
@@ -1577,9 +1578,13 @@ def query_transform_form(request):
     return render(request, 'query_transform.html', {'form': form})
 
 @extend_schema(exclude=True)  # This excludes the entire viewset from Swagger documentation
-class BrandingConfigurationViewSet(viewsets.ModelViewSet):
+class BrandingConfigurationViewSet(viewsets.ViewSet):
     """
     fetch logos unconditionally from the upload
+
+    Read only: the list route is all there is. There is no model behind
+    it, so the create, update, delete and detail routes of a model viewset
+    had nothing to work on and ended in a server error.
     """
 
     def list(self, request):
