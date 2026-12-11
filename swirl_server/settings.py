@@ -130,7 +130,11 @@ MIDDLEWARE = [
 ]
 
 # Who may show SWIRL in a frame; sent by swirl.frame_policy.FrameAncestorsMiddleware.
-CSP_FRAME_ANCESTORS = ["'none'"]
+# Set CSP_FRAME_ANCESTORS in the environment or .env to let a site of your own
+# frame SWIRL, for example: CSP_FRAME_ANCESTORS=self,https://portal.example.com
+# Unset, blank or malformed means nobody.
+from swirl_server.frame_sources import parse_frame_ancestors
+CSP_FRAME_ANCESTORS = parse_frame_ancestors(env('CSP_FRAME_ANCESTORS', default=''))
 
 ROOT_URLCONF = 'swirl_server.urls'
 
