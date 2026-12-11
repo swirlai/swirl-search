@@ -1203,6 +1203,9 @@ class DetailSearchRagView(APIView):
         # the search may do either. An unknown id and another user's id get the
         # same answer.
         search_id = request.GET.get('search_id')
+        if search_id is None or not str(search_id).strip():
+            # There is no answer to look up without a search.
+            return Response('search_id is required', status=status.HTTP_400_BAD_REQUEST)
         if search_id is not None:
             if not request.user.is_authenticated:
                 return Response('Search Object Not Found', status=status.HTTP_404_NOT_FOUND)

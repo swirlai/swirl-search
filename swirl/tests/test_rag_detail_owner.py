@@ -72,3 +72,12 @@ def test_unknown_search_gets_the_same_answer_as_another_users(other, search):
 
 def test_a_search_id_that_is_not_a_number_is_not_found(other, search):
     assert client_for(other).get(URL, {'search_id': 'abc'}).status_code == 404
+
+
+def test_a_request_without_a_search_id_is_a_bad_request(owner):
+    for params in ({}, {'search_id': ''}, {'ai_instructions': 'x'}):
+        response = client_for(owner).get(URL, params)
+
+        assert response.status_code == 400, params
+        assert 'search_id' in response.content.decode()
+
