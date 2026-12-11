@@ -1,0 +1,39 @@
+{
+    "name": "Web - Brave Search",
+    "active": false,
+    "default": false,
+    "connector": "RequestsGet",
+    "url": "https://api.search.brave.com/res/v1/web/search",
+    "query_template": "{url}?count=10&text_decorations=false&q={query_string}",
+    "post_query_template": "{}",
+    "http_request_headers": {
+        "X-Subscription-Token": "<your-Brave-Search-API-key>"
+    },
+    "page_fetch_config_json": {
+        "cache": "false",
+        "headers": {
+            "User-Agent": "Swirlbot/1.0 (+http://swirlaiconnect.com)"
+        },
+        "timeout": 30
+    },
+    "query_processors": [
+        "AdaptiveQueryProcessor"
+    ],
+    "query_mappings": "NOT_CHAR=-",
+    "result_grouping_field": "",
+    "result_processors": [
+        "MappingResultProcessor",
+        "DateFinderResultProcessor",
+        "CosineRelevancyResultProcessor"
+    ],
+    "response_mappings": "RESULTS=web.results",
+    "result_mappings": "body=description,extra_snippets,NO_PAYLOAD",
+    "results_per_query": 10,
+    "credentials": "",
+    "eval_credentials": "",
+    "tags": [
+        "Brave",
+        "Web",
+        "Public"
+    ]
+}
