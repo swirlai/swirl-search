@@ -1,0 +1,37 @@
+[
+    {
+        "name": "Web - NestDaddy",
+        "active": false,
+        "default": true,
+        "connector": "RequestsGet",
+        "url": "https://nestdaddy.com/customsearch/v1",
+        "query_template": "{url}?key={key}&q={query_string}",
+        "post_query_template": "{}",
+        "http_request_headers": {},
+        "page_fetch_config_json": {
+            "cache": "false",
+            "headers": {
+                "User-Agent": "Swirlbot/1.0 (+http://swirlaiconnect.com)"
+            },
+            "timeout": 30
+        },
+        "query_processors": [
+            "AdaptiveQueryProcessor"
+        ],
+        "query_mappings": "PAGE=start=RESULT_INDEX,NOT_CHAR=-",
+        "result_processors": [
+            "MappingResultProcessor",
+            "DateFinderResultProcessor",
+            "CosineRelevancyResultProcessor"
+        ],
+        "response_mappings": "FOUND=searchInformation.totalResults,RETRIEVED=queries.request[0].count,RESULTS=items",
+        "result_mappings": "title=title,url=link,body=snippet,author=displayLink,NO_PAYLOAD",
+        "results_per_query": 10,
+        "credentials": "key=<your-NestDaddy-API-key>",
+        "tags": [
+            "NestDaddy",
+            "Web",
+            "Public"
+        ]
+    }
+]
