@@ -1,4 +1,4 @@
-FROM python:3.14.10-slim-trixie
+FROM python:3.14.11-slim-trixie
 
 # Build profile (TECH_DESIGN_swirl_for_backstage.md section 3.8).
 #   full      - the default image, unchanged: en_core_web_lg, every extra
@@ -18,7 +18,7 @@ ENV SWIRL_PROFILE=${SWIRL_PROFILE}
 # own libpq, and the one sdist (func_timeout) is pure Python. If a dependency ever
 # ships without a wheel, the pip step below fails instead of compiling silently.
 # Debian packages come from the base tag as it ships; no --only-upgrade exception is
-# needed today (the 3.14.10 base tag, rebuilt 2026-11-24, carries the current fixes).
+# needed today (the 3.14.11 base tag, published 2026-12-11, carries the current fixes).
 # If the base lags a fix, add a verified `apt-get install -y --only-upgrade <package>`
 # step below and drop it once the base tag carries the fix.
 RUN apt-get update && apt-get install -y \
