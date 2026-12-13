@@ -68,39 +68,21 @@ jobs:
           SWIRL_RAG_MODEL: gpt-4.1
           SWIRL_REWRITE_MODEL: gpt-4.1
           SWIRL_QUERY_MODEL: gpt-4.1
-      - name: PATCH the Web PSE Config
+      # The Google Programmable Search providers left the shipped set (Google ends
+      # the Custom Search JSON API on 2027-01-01), and with them the steps that
+      # gave them a key here. The Wikipedia provider needs no key; it ships
+      # inactive, so switch it on for the QA suite's web searches.
+      - name: Activate the Wikipedia web source
         env:
-          JSON: ${{ secrets.QA_PSE_WEB }}
-          API_ENDPOINT: http://localhost:8000/swirl/searchproviders/1/
+          API_BASE: http://localhost:8000/swirl/searchproviders/
           PASSWORD: ${{ secrets.QA_ADMIN_PW }}
         run: |
           sleep 15
-          curl -X PATCH "$API_ENDPOINT" \
+          ID=$(curl -sS -u admin:"$PASSWORD" "$API_BASE" | python3 -c "import json,sys; print(next(p['id'] for p in json.load(sys.stdin) if p['name'] == 'Web - Wikipedia (wikipedia.org)'))")
+          curl -X PATCH "$API_BASE$ID/" \
             -u admin:"$PASSWORD" \
             -H "Content-Type: application/json" \
-            -d "$JSON" \
-            -sS -o /dev/null -w 'HTTP %{http_code}\n'
-      - name: PATCH the LinkedIn PSE Config
-        env:
-          JSON: ${{ secrets.QA_PSE_LINKEDIN }}
-          API_ENDPOINT: http://localhost:8000/swirl/searchproviders/3/
-          PASSWORD: ${{ secrets.QA_ADMIN_PW }}
-        run: |
-          curl -X PATCH "$API_ENDPOINT" \
-            -u admin:"$PASSWORD" \
-            -H "Content-Type: application/json" \
-            -d "$JSON" \
-            -sS -o /dev/null -w 'HTTP %{http_code}\n'
-      - name: PATCH the SWIRL Docs PSE Config
-        env:
-          JSON: ${{ secrets.QA_PSE_DOCS }}
-          API_ENDPOINT: http://localhost:8000/swirl/searchproviders/4/
-          PASSWORD: ${{ secrets.QA_ADMIN_PW }}
-        run: |
-          curl -X PATCH "$API_ENDPOINT" \
-            -u admin:"$PASSWORD" \
-            -H "Content-Type: application/json" \
-            -d "$JSON" \
+            -d '{"active": true}' \
             -sS -o /dev/null -w 'HTTP %{http_code}\n'
       - name: Decode BigQuery token and create JSON file
         run: |

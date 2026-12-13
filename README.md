@@ -25,7 +25,7 @@ Swirl adapts and distributes user queries to anything with a search API — sear
 
 ![Swirl Diagram](https://docs.swirlaiconnect.com/images/Animation_2.gif)
 
-Swirl can connect to databases (SQL, NoSQL, Google BigQuery), public data services (Google PSE, ArXiv.org, etc.), and enterprise sources (Microsoft 365, Jira, Miro, etc.), and generate insights with AI models like ChatGPT.
+Swirl can connect to databases (SQL, NoSQL, Google BigQuery), public data services (Wikipedia, ArXiv.org, etc.), and enterprise sources (Microsoft 365, Jira, Miro, etc.), and generate insights with AI models like ChatGPT.
 
 <br/>
 
