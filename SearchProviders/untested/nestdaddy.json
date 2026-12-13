@@ -2,10 +2,10 @@
     {
         "name": "Web - NestDaddy",
         "active": false,
-        "default": true,
+        "default": false,
         "connector": "RequestsGet",
-        "url": "https://nestdaddy.com/customsearch/v1",
-        "query_template": "{url}?key={key}&q={query_string}",
+        "url": "https://nestdaddy.com/api/v1/search",
+        "query_template": "{url}?q={query_string}&limit=10",
         "post_query_template": "{}",
         "http_request_headers": {},
         "page_fetch_config_json": {
@@ -18,16 +18,16 @@
         "query_processors": [
             "AdaptiveQueryProcessor"
         ],
-        "query_mappings": "PAGE=start=RESULT_INDEX,NOT_CHAR=-",
+        "query_mappings": "NOT_CHAR=-",
         "result_processors": [
             "MappingResultProcessor",
             "DateFinderResultProcessor",
             "CosineRelevancyResultProcessor"
         ],
-        "response_mappings": "FOUND=searchInformation.totalResults,RETRIEVED=queries.request[0].count,RESULTS=items",
-        "result_mappings": "title=title,url=link,body=snippet,author=displayLink,NO_PAYLOAD",
+        "response_mappings": "FOUND=count,RETRIEVED=count,RESULTS=results",
+        "result_mappings": "title=title,url=url,body=snippet,date_published=published_date,author=domain,NO_PAYLOAD",
         "results_per_query": 10,
-        "credentials": "key=<your-NestDaddy-API-key>",
+        "credentials": "X-Api-Key=<your-NestDaddy-API-key>",
         "tags": [
             "NestDaddy",
             "Web",
