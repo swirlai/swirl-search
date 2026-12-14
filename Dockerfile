@@ -86,8 +86,10 @@ EXPOSE 8000
 
 # The health endpoint is AllowAny and returns 503 until Redis, the Celery
 # worker and the Tantivy reader are all up (TECH_DESIGN section 3.7).
+# docker/healthcheck.py asks /swirl/sapi/health/backstage/ under a host name
+# the deployment allows.
 HEALTHCHECK --interval=5s --timeout=5s --start-period=10s --retries=18 \
-    CMD python -c "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/swirl/sapi/health/backstage/', timeout=4).status == 200 else 1)"
+    CMD python /app/docker/healthcheck.py
 
 # The default image is always started with an explicit command (see
 # docker-compose.yaml), which overrides this. The backstage image relies on it.
