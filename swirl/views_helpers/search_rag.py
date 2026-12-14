@@ -100,6 +100,20 @@ class SearchRag:
             )
         return "Please check the OpenAI or Azure OpenAI credentials in your environment.", {}
 
+    @staticmethod
+    def _no_ai_provider_message() -> tuple:
+        """The body Galaxy renders when there is no AI provider to ask.
+
+        Nothing was sent and nothing timed out, so the timeout wording
+        would send the reader looking in the wrong place.
+        """
+        return (
+            "AI Summary is not available: no AI provider is set up. "
+            "An administrator can add one under AI Providers with the "
+            "'rag' role, or set OPENAI_API_KEY.",
+            {},
+        )
+
     def _try_serve_cache(self) -> tuple | None:
         """Cache-only check. Returns the cached body+content tuple, or None on miss.
 
@@ -179,6 +193,8 @@ class SearchRag:
             instances[self.search_id] = rag_processor
             if rag_processor.validate():
                 result = rag_processor.process(should_return=True)
+                if result == 0 and getattr(rag_processor, 'no_ai_provider', False):
+                    return self._no_ai_provider_message()
                 if result == 0:
                     # DS-5598: when ``rag_timeout`` was passed and the OpenAI
                     # call raised — most commonly an APITimeoutError because
