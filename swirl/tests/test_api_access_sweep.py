@@ -13,6 +13,7 @@ are not queued. A route that tried either is marked in the table.
 """
 
 import json
+import logging
 import os
 import re
 import socket
@@ -118,7 +119,16 @@ def owned_ids(owner):
 
 @pytest.fixture
 def side_effects(monkeypatch):
-    """Refuse outbound sockets and background tasks; remember that they were tried."""
+    """Refuse outbound sockets and background tasks; remember that they were tried.
+
+    A route that does not handle the refusal answers 500, and Django logs that
+    with a traceback through this file. The sweep expects it and records the
+    status in its table, so error logs are switched off while it runs: printed,
+    each traceback becomes a red annotation on the CI job although no test
+    failed. (A level set on the django.request logger does not hold: logging is
+    configured again during the first request.)"""
+    previous = logging.root.manager.disable
+    logging.disable(logging.ERROR)
     tried = []
 
     def refuse_connect(self, address, *args, **kwargs):
@@ -132,7 +142,8 @@ def side_effects(monkeypatch):
     monkeypatch.setattr(socket.socket, 'connect', refuse_connect)
     from celery.app.task import Task
     monkeypatch.setattr(Task, 'apply_async', refuse_task)
-    return tried
+    yield tried
+    logging.disable(previous)
 
 
 DENIED = (401, 403)
