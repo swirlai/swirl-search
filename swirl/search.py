@@ -66,16 +66,14 @@ def get_query_selected_provider_list(search):
     selected_provider_list = []
     if search.searchprovider_list:
         # add providers to list by id, name or tag
+        # The list may hold ids as numbers, ids as text, names and tags, in
+        # any mix, so everything is compared as text.
+        wanted = [str(p).lower() for p in search.searchprovider_list]
         for provider in providers:
-            provider_key = None
-            if isinstance(search.searchprovider_list[0], str):
-                provider_key = str(provider.id)
-            else:
-                provider_key = provider.id
-            if provider_key in search.searchprovider_list:
+            if str(provider.id) in wanted:
                 selected_provider_list.append(provider)
                 continue
-            if provider.name.lower() in [str(p).lower() for p in search.searchprovider_list]:
+            if provider.name.lower() in wanted:
                 if not provider in selected_provider_list:
                     selected_provider_list.append(provider)
                     continue
@@ -85,7 +83,7 @@ def get_query_selected_provider_list(search):
                         if not provider in selected_provider_list:
                             selected_provider_list.append(provider)
                             continue
-                    if tag.lower() in [p.lower() for p in search.searchprovider_list]:
+                    if tag.lower() in wanted:
                         if not provider in selected_provider_list:
                             selected_provider_list.append(provider)
                         # end if
