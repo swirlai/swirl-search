@@ -1043,7 +1043,8 @@ class AIProviderFactory(metaclass=ABCMeta):
             self.fallback_list.append(provider_dict)
 
         logger.debug(f"Selected AI Provider: {self.provider.name}")
-        logger.debug(f"Fallback list: {self.fallback_list}")
+        # Models only: each entry also carries that provider's API key.
+        logger.debug(f"Fallback list: {[fb.get('model') for fb in self.fallback_list]}")
 
         if self.provider.name.lower() == "spacy":
             wrapped_llm = LLMWrapper(
