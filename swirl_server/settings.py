@@ -40,6 +40,12 @@ ALLOWED_HOSTS = list(env('ALLOWED_HOSTS').split(','))
 HOSTNAME = ALLOWED_HOSTS[0]
 PROTOCOL = env('PROTOCOL',default='http')
 
+# On an https deployment the session and CSRF cookies are marked Secure, so
+# the browser never sends them over plain http. A deployment that is https but
+# must also be reachable over http can set either to false.
+SESSION_COOKIE_SECURE = env.bool('SESSION_COOKIE_SECURE', default=(PROTOCOL == 'https'))
+CSRF_COOKIE_SECURE = env.bool('CSRF_COOKIE_SECURE', default=(PROTOCOL == 'https'))
+
 # Application definition
 
 INSTALLED_APPS = [
