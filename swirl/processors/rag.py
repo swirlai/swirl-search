@@ -106,6 +106,9 @@ class RAGPostResultProcessor(PostResultProcessor):
         # surface. Passing this value straight into the completion call
         # below makes the timeout actually take effect.
         self.rag_timeout = rag_timeout
+        # Set when process() gives up because there is no AI provider to ask
+        # at all, as opposed to one that failed or timed out.
+        self.no_ai_provider = False
         # Free-form user-provided instructions for this RAG response. Wired
         # from Galaxy's "Optional instructions for the AI Response..."
         # textarea via ?ai_instructions=... on detail-search-rag. Threaded
@@ -379,6 +382,7 @@ class RAGPostResultProcessor(PostResultProcessor):
                 self.client = OpenAIClient(usage=AI_RAG_USE)
             except ValueError as fallback_err:
                 logger.warning(f"RAG: fallback also failed: {fallback_err}")
+                self.no_ai_provider = True
                 return 0
 
         if should_return:
