@@ -252,7 +252,7 @@ class DS254Test(GeneralRequestAPITestCase):
             "response_mappings": "FOUND=searchInformation.totalResults,RETRIEVED=queries.request[0].count,RESULTS=items",
             "result_mappings": "url=link,body=snippet,author=pagemap.metatags[*].['article:publisher'],cacheId,pagemap.metatags[*].['og:type'],pagemap.metatags[*].['article:tag'],pagemap.metatags[*].['og:site_name'],pagemap.metatags[*].['og:description'],NO_PAYLOAD",
             "results_per_query": 10,
-            "credentials": "key=AIzaSyDvVeE-L6nCC9u-TTGuhggvSmzhtiTHJsA",
+            "credentials": "key=not-a-real-key",
             "tags": [
                 "News",
                 "MergersAcquisitions"
@@ -329,7 +329,7 @@ class DS403Test(GeneralRequestAPITestCase):
             "response_mappings": "FOUND=searchInformation.totalResults,RETRIEVED=queries.request[0].count,RESULTS=items",
             "result_mappings": "url=link,body=snippet,author=pagemap.metatags[*].['article:publisher'],cacheId,pagemap.metatags[*].['og:type'],pagemap.metatags[*].['article:tag'],pagemap.metatags[*].['og:site_name'],pagemap.metatags[*].['og:description'],NO_PAYLOAD",
             "results_per_query": 10,
-            "credentials": "key=AIzaSyDvVeE-L6nCC9u-TTGuhggvSmzhtiTHJsA",
+            "credentials": "key=not-a-real-key",
             "tags": [
                 "News",
                 "MergersAcquisitions"
@@ -406,7 +406,7 @@ class DS254TestLocationBug1(GeneralRequestAPITestCase):
             "response_mappings": "FOUND=searchInformation.totalResults,RETRIEVED=queries.request[0].count,RESULTS=items",
             "result_mappings": "url=link,body=snippet,author=pagemap.metatags[*].['article:publisher'],cacheId,pagemap.metatags[*].['og:type'],pagemap.metatags[*].['article:tag'],pagemap.metatags[*].['og:site_name'],pagemap.metatags[*].['og:description'],NO_PAYLOAD",
             "results_per_query": 10,
-            "credentials": "key=AIzaSyDvVeE-L6nCC9u-TTGuhggvSmzhtiTHJsA",
+            "credentials": "key=not-a-real-key",
             "tags": [
                 "News",
                 "MergersAcquisitions"
@@ -491,7 +491,7 @@ class DS254TestLocationBug2(GeneralRequestAPITestCase):
             "response_mappings": "FOUND=searchInformation.totalResults,RETRIEVED=queries.request[0].count,RESULTS=items",
             "result_mappings": "url=link,body=snippet,author=pagemap.metatags[*].['article:publisher'],cacheId,pagemap.metatags[*].['og:type'],pagemap.metatags[*].['article:tag'],pagemap.metatags[*].['og:site_name'],pagemap.metatags[*].['og:description'],NO_PAYLOAD",
             "results_per_query": 10,
-            "credentials": "key=AIzaSyDvVeE-L6nCC9u-TTGuhggvSmzhtiTHJsA",
+            "credentials": "key=not-a-real-key",
             "tags": [
                 "News",
                 "MergersAcquisitions"
@@ -577,7 +577,7 @@ class DS403Test(GeneralRequestAPITestCase):
             "response_mappings": "FOUND=searchInformation.totalResults,RETRIEVED=queries.request[0].count,RESULTS=items",
             "result_mappings": "url=link,body=snippet,author=pagemap.metatags[*].['article:publisher'],cacheId,pagemap.metatags[*].['og:type'],pagemap.metatags[*].['article:tag'],pagemap.metatags[*].['og:site_name'],pagemap.metatags[*].['og:description'],NO_PAYLOAD",
             "results_per_query": 10,
-            "credentials": "key=AIzaSyDvVeE-L6nCC9u-TTGuhggvSmzhtiTHJsA",
+            "credentials": "key=not-a-real-key",
             "tags": [
                 "News",
                 "MergersAcquisitions"

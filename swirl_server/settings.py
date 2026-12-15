@@ -40,6 +40,12 @@ ALLOWED_HOSTS = list(env('ALLOWED_HOSTS').split(','))
 HOSTNAME = ALLOWED_HOSTS[0]
 PROTOCOL = env('PROTOCOL',default='http')
 
+# On an https deployment the session and CSRF cookies are marked Secure, so
+# the browser never sends them over plain http. A deployment that is https but
+# must also be reachable over http can set either to false.
+SESSION_COOKIE_SECURE = env.bool('SESSION_COOKIE_SECURE', default=(PROTOCOL == 'https'))
+CSRF_COOKIE_SECURE = env.bool('CSRF_COOKIE_SECURE', default=(PROTOCOL == 'https'))
+
 # Application definition
 
 INSTALLED_APPS = [
@@ -60,6 +66,16 @@ INSTALLED_APPS = [
 ]
 
 ASGI_APPLICATION = 'swirl_server.routing.application'
+
+# Failed password sign-ins allowed for one username from one client address
+# in a minute before further attempts are refused (swirl/signin_limit.py).
+# 0 turns the limit off.
+SWIRL_SIGNIN_FAILURE_LIMIT = _env_int('SWIRL_SIGNIN_FAILURE_LIMIT', default=10)
+
+AUTHENTICATION_BACKENDS = [
+    'swirl.signin_limit.SigninLimitBackend',
+    'django.contrib.auth.backends.ModelBackend',
+]
 
 REST_FRAMEWORK = {
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
@@ -95,15 +111,22 @@ SPECTACULAR_SETTINGS = {
         'tagsSorter': 'alpha',
         'validatorUrl': None,
     },
+    # The docs page loads its script and stylesheet from this address. Name a
+    # version: the package default is the moving tag "latest".
+    'SWAGGER_UI_DIST': 'https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0',
+    'SWAGGER_UI_FAVICON_HREF': 'https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/favicon-32x32.png',
 }
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    # Before WhiteNoise, so static files (the Galaxy page) carry the frame policy too.
+    'swirl.frame_policy.FrameAncestorsMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'swirl.middleware.BackstageTokenMiddleware',
     'swirl.middleware.TokenMiddleware',
     'swirl.middleware.SpyglassAuthenticatorsMiddleware',
     'swirl.middleware.SwaggerMiddleware',
@@ -111,6 +134,13 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
+
+# Who may show SWIRL in a frame; sent by swirl.frame_policy.FrameAncestorsMiddleware.
+# Set CSP_FRAME_ANCESTORS in the environment or .env to let a site of your own
+# frame SWIRL, for example: CSP_FRAME_ANCESTORS=self,https://portal.example.com
+# Unset, blank or malformed means nobody.
+from swirl_server.frame_sources import parse_frame_ancestors
+CSP_FRAME_ANCESTORS = parse_frame_ancestors(env('CSP_FRAME_ANCESTORS', default=''))
 
 ROOT_URLCONF = 'swirl_server.urls'
 
@@ -275,6 +305,12 @@ SWIRL_DEFAULT_QUERY_LANGUAGE = 'english'
 # Can also be set via the SWIRL_TIMEOUT environment variable.
 SWIRL_TIMEOUT_DEFAULT = 10
 SWIRL_TIMEOUT = _env_int('SWIRL_TIMEOUT', default=SWIRL_TIMEOUT_DEFAULT)
+# SWIRL_REQUEST_TIMEOUT — seconds an HTTP source (RequestsGet, RequestsPost)
+# has to connect and to send each part of its answer before the request is
+# given up, so a source that stops answering does not hold a worker.
+# 0 waits without limit. Can also be set via the environment.
+SWIRL_REQUEST_TIMEOUT_DEFAULT = 60
+SWIRL_REQUEST_TIMEOUT = _env_int('SWIRL_REQUEST_TIMEOUT', default=SWIRL_REQUEST_TIMEOUT_DEFAULT)
 SWIRL_SUBSCRIBE_WAIT = 20
 SWIRL_DEDUPE_FIELD = 'url'
 SWIRL_DEDUPE_SIMILARITY_MINIMUM = 0.95
@@ -361,8 +397,20 @@ SWIRL_ALWAYS_FALL_BACK_TO_SUMMARY_DEF=True
 SWIRL_ALWAYS_FALL_BACK_TO_SUMMARY=env.bool('SWIRL_ALWAYS_FALL_BACK_TO_SUMMARY',default=SWIRL_ALWAYS_FALL_BACK_TO_SUMMARY_DEF)
 
 MICROSOFT_CLIENT_ID= env('MICROSOFT_CLIENT_ID', default='')
+# Directory (tenant) ID of the app registration. Microsoft sign-in is
+# restricted to that tenant, and is refused while this is not set.
+MICROSOFT_TENANT_ID = env('MICROSOFT_TENANT_ID', default='')
+# Only for an instance that means to admit every Entra tenant: accept a
+# sign-in token from any tenant when MICROSOFT_TENANT_ID is not set.
+MICROSOFT_ALLOW_ANY_TENANT = env.bool('MICROSOFT_ALLOW_ANY_TENANT', default=False)
 MICROSOFT_CLIENT_SECRET = env('MICROSOFT_CLIENT_SECRET', default='')
 MICROSOFT_REDIRECT_URI = env('MICROSOFT_REDIRECT_URI',default='')
+
+# Seconds to wait for an identity provider to answer a token or profile
+# request. 0 waits without limit. Kept as text and read where it is used,
+# so a mistyped value falls back to 30 seconds and does not stop SWIRL
+# from starting.
+SWIRL_IDP_REQUEST_TIMEOUT = env("SWIRL_IDP_REQUEST_TIMEOUT", default="30")
 
 CSRF_TRUSTED_ORIGINS = list(env('CSRF_TRUSTED_ORIGINS').split(','))
 
@@ -370,6 +418,21 @@ SWIRL_WRITE_PATH_DEF = 'stored_results'
 SWIRL_WRITE_PATH = env('SWIRL_WRITE_PATH', default=SWIRL_WRITE_PATH_DEF)
 
 SWIRL_MAX_FIELD_LEN = 512
+
+# Tantivy index (SWIRL for Backstage, TECH_DESIGN section 3.1)
+# SWIRL_TANTIVY_DATA_DIR holds one directory per document type, each with
+# generation directories and a LIVE file naming the live generation.
+SWIRL_TANTIVY_DATA_DIR_DEF = str(BASE_DIR / 'tantivy_data')
+SWIRL_TANTIVY_DATA_DIR = env('SWIRL_TANTIVY_DATA_DIR', default=SWIRL_TANTIVY_DATA_DIR_DEF)
+# Writer heap per open generation, in megabytes.
+SWIRL_TANTIVY_WRITER_HEAP_MB = _env_int('SWIRL_TANTIVY_WRITER_HEAP_MB', default=128)
+# Seconds after which an abandoned open generation may be taken over by a new
+# begin. Until then a second begin for the same type answers HTTP 409. Half an
+# hour: long enough for a slow collator pass over a large catalog, short enough
+# that an ingest run which died without aborting does not hold the type for the
+# rest of the day. The SearchIndexGeneration admin can clear a stale lock
+# without waiting for this.
+SWIRL_TANTIVY_BEGIN_TTL = _env_int('SWIRL_TANTIVY_BEGIN_TTL', default=30 * 60)
 
 CHANNEL_LAYERS = {
     'default': {
@@ -381,3 +444,16 @@ CHANNEL_LAYERS = {
     },
 }
 ASGI_THREADS = 1000
+
+SWIRL_CONNECTOR_TRACE=env.get_value('SWIRL_CONNECTOR_TRACE', default=None)
+
+#####################################################
+# SWIRL for Backstage
+#
+# Backstage's search backend forwards its own plugin token to SWIRL. Verifying
+# it needs the backend's JWKS URL and the plugin id SWIRL should accept as the
+# audience. Leaving either empty disables the path entirely: no Bearer token is
+# treated as a Backstage token. See swirl/backstage_bearer.py.
+
+SWIRL_BACKSTAGE_JWKS_URL = env.get_value('SWIRL_BACKSTAGE_JWKS_URL', default='')
+SWIRL_BACKSTAGE_AUDIENCE = env.get_value('SWIRL_BACKSTAGE_AUDIENCE', default='search')

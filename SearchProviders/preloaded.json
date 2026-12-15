@@ -1,51 +1,38 @@
 [
     {
-        "name": "Web - Google PSE",
+        "name": "Web - Wikipedia (wikipedia.org)",
         "active": false,
         "default": true,
         "connector": "RequestsGet",
-        "url": "https://www.googleapis.com/customsearch/v1",
-        "query_template": "{url}?cx={cx}&key={key}&q={query_string}",
+        "url": "https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srprop=snippet%7Ctimestamp%7Cwordcount",
+        "query_template": "{url}&srsearch={query_string}",
         "post_query_template": "{}",
-        "http_request_headers": {},
+        "http_request_headers": {
+            "User-Agent": "Swirlbot/1.0 (+http://swirlaiconnect.com)"
+        },
         "page_fetch_config_json": {
             "cache": "false",
             "headers": {
                 "User-Agent": "Swirlbot/1.0 (+http://swirlaiconnect.com)"
             },
-            "www.businesswire.com": {
-                "timeout": 60
-            },
-            "www.linkedin.com": {
-                "timeout": 5
-            },
-            "rs.linkedin.com": {
-                "timeout": 5
-            },
-            "uk.linkedin.com": {
-                "timeout": 5
-            },
-            "au.linkedin.com": {
-                "timeout": 5
-            },
-            "timeout": 30
+            "timeout": 10
         },
         "query_processors": [
             "AdaptiveQueryProcessor"
         ],
-        "query_mappings": "cx=<your-Google-PSE-code>,DATE_SORT=sort=date,PAGE=start=RESULT_INDEX,NOT_CHAR=-",
+        "query_mappings": "PAGE=sroffset=RESULT_ZERO_INDEX,NOT_CHAR=-",
         "result_processors": [
             "MappingResultProcessor",
-            "DateFinderResultProcessor",
             "CosineRelevancyResultProcessor"
         ],
-        "response_mappings": "FOUND=searchInformation.totalResults,RETRIEVED=queries.request[0].count,RESULTS=items",
-        "result_mappings": "url=link,body=snippet,author=displayLink,cacheId,pagemap.metatags[*].['og:type'],pagemap.metatags[*].['og:site_name'],pagemap.metatags[*].['og:description'],NO_PAYLOAD",
+        "response_mappings": "FOUND=query.searchinfo.totalhits,RESULTS=query.search",
+        "result_mappings": "title=title,body=snippet,date_published=timestamp,url='https://en.wikipedia.org/?curid={pageid}',wordcount,NO_PAYLOAD",
         "results_per_query": 10,
-        "credentials": "key=<your-Google-API-key>",
+        "credentials": "",
         "tags": [
-            "Google",
+            "Wikipedia",
             "Web",
+            "Encyclopedia",
             "Public"
         ]
     },
@@ -76,59 +63,6 @@
             "Google",
             "News",
             "RSS",
-            "Public",
-            "RAG-ready"
-        ]
-    },
-    {
-        "name": "Docs - SWIRL",
-        "active": true,
-        "default": true,
-        "connector": "RequestsGet",
-        "url": "https://www.googleapis.com/customsearch/v1",
-        "query_template": "{url}?cx={cx}&key={key}&q={query_string}",
-        "post_query_template": "{}",
-        "http_request_headers": {},
-        "page_fetch_config_json": {
-            "cache": "false",
-            "headers": {
-                "User-Agent": "Swirlbot/1.0 (+http://swirlaiconnect.com)"
-            },
-            "www.businesswire.com": {
-                "timeout": 60
-            },
-            "www.linkedin.com": {
-                "timeout": 5
-            },
-            "rs.linkedin.com": {
-                "timeout": 5
-            },
-            "uk.linkedin.com": {
-                "timeout": 5
-            },
-            "au.linkedin.com": {
-                "timeout": 5
-            },
-            "timeout": 30
-        },
-        "query_processors": [
-            "AdaptiveQueryProcessor"
-        ],
-        "query_mappings": "cx=<your-Google-PSE-code>,DATE_SORT=sort=date,PAGE=start=RESULT_INDEX,NOT_CHAR=-",
-        "result_grouping_field": "",
-        "result_processors": [
-            "MappingResultProcessor",
-            "DateFinderResultProcessor",
-            "CosineRelevancyResultProcessor"
-        ],
-        "response_mappings": "FOUND=searchInformation.totalResults,RETRIEVED=queries.request[0].count,RESULTS=items",
-        "result_mappings": "title=title,url=link,body=snippet,author=displayLink,cacheId,pagemap.metatags[*].['og:type'],pagemap.metatags[*].['og:site_name'],pagemap.metatags[*].['og:description'],NO_PAYLOAD",
-        "results_per_query": 10,
-        "credentials": "key=<your-Google-API-key>",
-        "eval_credentials": "",
-        "tags": [
-            "Swirl",
-            "Dev",
             "Public",
             "RAG-ready"
         ]
@@ -482,7 +416,7 @@
         "default": false,
         "connector": "RequestsGet",
         "url": "https://<your-domain>.atlassian.net/wiki/rest/api/content/search?expand=history,space,metadata.labels.results,children.attachment,children.page,children.comment,ancestors,body.view",
-        "query_template": "{url}&cql=text~'{query_string}'",
+        "query_template": "{url}&cql=text~'{query_string}'+and+space='<YOUR-SPACE-KEY>'",
         "query_processors": [
             "AdaptiveQueryProcessor"
         ],
@@ -499,7 +433,8 @@
         "tags": [
             "Confluence",
             "Atlassian",
-            "Dev"
+            "Dev",
+            "backstage"
         ]
     },
     {
@@ -691,7 +626,7 @@
         "default": false,
         "connector": "RequestsGet",
         "url": "https://api.github.com/search/code",
-        "query_template": "{url}?q={query_string}",
+        "query_template": "{url}?q={query_string}+repo:<your-org>/<your-repo>",
         "post_query_template": "{}",
         "http_request_headers": {
             "Accept": "application/vnd.github.text-match+json"
@@ -713,7 +648,8 @@
         "tags": [
             "GitHub",
             "Code",
-            "Dev"
+            "Dev",
+            "backstage"
         ]
     },
     {
@@ -722,7 +658,7 @@
         "default": false,
         "connector": "RequestsGet",
         "url": "https://api.github.com/search/issues",
-        "query_template": "{url}?q={query_string}+is%3Aissue",
+        "query_template": "{url}?q={query_string}+is%3Aissue+repo:<your-org>/<your-repo>",
         "post_query_template": "{}",
         "http_request_headers": {
             "Accept": "application/vnd.github.text-match+json"
@@ -744,7 +680,8 @@
         "tags": [
             "GitHub",
             "Issues",
-            "Dev"
+            "Dev",
+            "backstage"
         ]
     },
     {
@@ -753,7 +690,7 @@
         "default": false,
         "connector": "RequestsGet",
         "url": "https://api.github.com/search/issues",
-        "query_template": "{url}?q={query_string}+is%3Apull-request",
+        "query_template": "{url}?q={query_string}+is%3Apull-request+repo:<your-org>/<your-repo>",
         "post_query_template": "{}",
         "http_request_headers": {
             "Accept": "application/vnd.github.text-match+json"
@@ -776,7 +713,8 @@
             "GitHub",
             "PullRequests",
             "PRs",
-            "Dev"
+            "Dev",
+            "backstage"
         ]
     },
     {
@@ -785,7 +723,7 @@
         "default": false,
         "connector": "RequestsGet",
         "url": "https://api.github.com/search/commits",
-        "query_template": "{url}?q={query_string}",
+        "query_template": "{url}?q={query_string}+repo:<your-org>/<your-repo>",
         "post_query_template": "{}",
         "http_request_headers": {
             "Accept": "application/vnd.github.text-match+json"
@@ -807,7 +745,8 @@
         "tags": [
             "GitHub",
             "Commits",
-            "Dev"
+            "Dev",
+            "backstage"
         ]
     },
     {
@@ -1498,6 +1437,42 @@
             "NationalArchives",
             "Legal",
             "Public"
+        ]
+    },
+    {
+        "name": "Backstage Index - SWIRL",
+        "active": true,
+        "default": true,
+        "authenticator": "",
+        "connector": "TantivyIndex",
+        "url": "",
+        "query_template": "",
+        "query_template_json": {
+            "backstage": {
+                "types": [],
+                "filters": {}
+            }
+        },
+        "post_query_template": {},
+        "http_request_headers": {},
+        "page_fetch_config_json": {},
+        "query_processors": [
+            "BackstageQueryProcessor"
+        ],
+        "query_mappings": "",
+        "result_grouping_field": "",
+        "result_processors": [
+            "MappingResultProcessor",
+            "CosineRelevancyResultProcessor"
+        ],
+        "response_mappings": "",
+        "result_mappings": "",
+        "results_per_query": 100,
+        "credentials": "",
+        "eval_credentials": "",
+        "tags": [
+            "backstage",
+            "backstage-index"
         ]
     }
 ]

@@ -51,6 +51,15 @@ else
 fi
 
 
+# The boot config written below carries the host and port SWIRL is reached at.
+# Without them it would hold "http://:/swirl", which breaks the Forgot Password
+# link and the sign-in redirect addresses, so fall back to the local defaults.
+if [ -z "$MSAL_HOST" ] || [ -z "$MSAL_CB_PORT" ]; then
+    MSAL_HOST=${MSAL_HOST:-localhost}
+    MSAL_CB_PORT=${MSAL_CB_PORT:-8000}
+    echo $PROG "MSAL_HOST or MSAL_CB_PORT is not set; using $MSAL_HOST:$MSAL_CB_PORT. Set both to use another address."
+fi
+
 # local vars
 work_container=sw-spg-build_$$
 work_dir=/tmp/swirl_ui_install_work_dir_$$

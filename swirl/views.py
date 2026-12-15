@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 from django.shortcuts import get_object_or_404, redirect, render
 from django.contrib.auth.models import User, Group
-from django.http import Http404, HttpResponseForbidden, FileResponse, JsonResponse, HttpResponse
+from django.http import Http404, HttpResponseBadRequest, HttpResponseForbidden, FileResponse, JsonResponse, HttpResponse
 from django.conf import settings
 from django.db import Error
 from django.shortcuts import render, redirect
@@ -23,17 +23,22 @@ from django.conf import settings
 from .forms import QueryTransformForm
 
 from rest_framework import viewsets, status
+from rest_framework.permissions import IsAdminUser, DjangoModelPermissions, DjangoModelPermissionsOrAnonReadOnly, SAFE_METHODS
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.authtoken.models import Token
 from rest_framework.authentication import SessionAuthentication, BasicAuthentication, TokenAuthentication
 from swirl.authentication import OptionalTokenAuthentication
+from swirl.backstage_bearer import BackstagePrincipal, BackstagePrincipalAuthentication
+from swirl.oidc_signin import SigninTokenError, identity_from_claims, verify_signin_token
 from rest_framework.permissions import IsAuthenticated
 
 from drf_spectacular.utils import extend_schema, OpenApiParameter
 from drf_spectacular.types import OpenApiTypes
 
 import csv
+import json
+import re
 import base64
 import hashlib
 import hmac
@@ -41,7 +46,7 @@ import hmac
 from swirl.models import *
 from swirl.serializers import *
 from swirl.models import SearchProvider, Search, Result, QueryTransform, Authenticator as AuthenticatorModel, OauthToken, AIProvider
-from swirl.serializers import UserSerializer, DetailSearchRagSerializer, GroupSerializer, SearchProviderSerializer, SearchSerializer, ResultSerializer, QueryTransformSerializer, QueryTransformNoCredentialsSerializer, LoginRequestSerializer, StatusResponseSerializer, AuthResponseSerializer, AIProviderSerializer, AIProviderNoCredentialsSerializer
+from swirl.serializers import UserSerializer, DetailSearchRagSerializer, GroupSerializer, SearchProviderSerializer, SearchProviderSharedSerializer, SearchSerializer, ResultSerializer, QueryTransformSerializer, QueryTransformNoCredentialsSerializer, LoginRequestSerializer, StatusResponseSerializer, AuthResponseSerializer, AIProviderSerializer, AIProviderNoCredentialsSerializer, AIProviderSharedSerializer
 from swirl.authenticators.authenticator import Authenticator
 from swirl.authenticators import *
 from swirl.views_helpers.search_rag import SearchRag
@@ -221,6 +226,9 @@ class AuthenticatorSerializer(serializers.ModelSerializer):
 
 class AuthenticatorViewSet(viewsets.ModelViewSet):
     serializer_class = AuthenticatorSerializer
+    # Reading is unchanged. Creating, changing or deleting a record needs the
+    # matching model permission, as it does in the admin.
+    permission_classes = [DjangoModelPermissionsOrAnonReadOnly]
 
     def get_queryset(self):
         return AuthenticatorModel.objects.all()
@@ -229,10 +237,16 @@ class AuthenticatorViewSet(viewsets.ModelViewSet):
         return return_authenticators_list(request)
 
 def authenticators(request):
+    # The page and its form are for a signed-in user; a name that is not a
+    # configured authenticator is a bad request.
+    if not request.user.is_authenticated:
+        return redirect('/swirl/api-auth/login?next=/swirl/authenticators.html')
     if request.method == 'POST':
-        authenticator = request.POST.get('authenticator_name')
+        authenticator = SWIRL_AUTHENTICATORS_DISPATCH.get(request.POST.get('authenticator_name') or '')
+        if authenticator is None:
+            return HttpResponseBadRequest('Unknown authenticator.')
 
-        res = SWIRL_AUTHENTICATORS_DISPATCH.get(authenticator)().update_token(request)
+        res = authenticator().update_token(request)
         if res == True:
             return return_authenticators(request)
         return res
@@ -254,9 +268,15 @@ class LoginView(APIView):
         password = request.data.get('password')
         user = authenticate(request, username=username, password=password)
         if user is not None:
+            from swirl.default_admin import warn_at_sign_in
+            warn_at_sign_in(user, password)
             token, created = Token.objects.get_or_create(user=user)
             return Response({'token': token.key, 'user': user.username, 'swirl_version': SWIRL_VERSION, 'is_superuser': user.is_superuser, 'edition': 'community'})
         else:
+            from swirl.signin_limit import seconds_until_allowed
+            wait = seconds_until_allowed(request, username)
+            if wait:
+                return Response({'error': f'Too many failed sign-in attempts. Try again in {wait} seconds.'})
             return Response({'error': 'Invalid credentials'})
 
 class LogoutView(APIView):
@@ -269,45 +289,81 @@ class LogoutView(APIView):
         ]
     )
     def post(self, request):
-        auth_header = request.headers['Authorization']
-        token = auth_header.split(' ')[1]
-        token_obj = Token.objects.get(key=token)
-        token = Token.objects.get(user=token_obj.user)
-        if token:
-            token.delete()
+        # A request with no token, or one that is not known, has nothing to
+        # sign out of.
+        key = request.headers.get('Authorization', '').partition(' ')[2].strip()
+        token = Token.objects.filter(key=key).first() if key else None
+        if token is None:
+            return Response({'detail': 'A valid API token is required.'}, status=status.HTTP_401_UNAUTHORIZED)
+        token.delete()
+        # The browser session can outlive this sign-out; do not leave the
+        # user's identity-provider tokens in it.
+        for key in ('user', 'token_cache', 'auth_flow'):
+            request.session.pop(key, None)
         return Response({'status': 'OK'})
 
 @extend_schema(exclude=True)  # This excludes the entire viewset from Swagger documentation
 class OidcAuthView(APIView):
 
+    """
+    Microsoft sign-in for Galaxy. The browser presents the ID token it received
+    from Microsoft in the OIDC-Token header; it is verified against this
+    instance's app registration (see swirl/oidc_signin.py) and exchanged for a
+    SWIRL API token.
+    """
+
     def post(self, request):
-        if 'OIDC-Token' in request.headers:
-            header = request.headers['OIDC-Token']
-            token = header.split(' ')[1]
-            if token:
-                data = Microsoft().get_user(token)
-                if data.get('mail'):
-                    user = None
-                    try:
-                        user = User.objects.get(email=data['mail'])
-                    except User.DoesNotExist:
-                        # Provision a regular (non-privileged) user. OIDC sign-in must
-                        # never confer superuser/staff rights, and these accounts
-                        # authenticate via the token flow only, so they get no usable
-                        # password (no shared Basic-auth backdoor).
-                        user = User.objects.create_user(
-                            username=data['mail'],
-                            email=data['mail'],
-                            is_superuser=False,
-                            is_staff=False
-                        )
-                        user.set_unusable_password()
-                        user.save()
-                    token, created = Token.objects.get_or_create(user=user)
-                    return Response({ 'user': user.username, 'token': token.key, 'swirl_version': SWIRL_VERSION, 'is_superuser': user.is_superuser, 'edition': 'community' })
-                return HttpResponseForbidden()
+        # "Bearer <token>" or the bare token; anything else is not a JWT and
+        # is refused by the verifier.
+        id_token = request.headers.get('OIDC-Token', '').split(' ')[-1].strip()
+        if not id_token:
             return HttpResponseForbidden()
-        return HttpResponseForbidden()
+
+        try:
+            claims = verify_signin_token(id_token)
+        except SigninTokenError as err:
+            logger.warning(f"oidc_authenticate: sign-in token refused: {err.reason}")
+            return HttpResponseForbidden()
+
+        identity = identity_from_claims(claims)
+        if not identity:
+            logger.warning('oidc_authenticate: verified token carries no email or username claim')
+            return HttpResponseForbidden()
+
+        user = self._get_or_create_user(identity)
+        if user is None:
+            return HttpResponseForbidden()
+
+        token, created = Token.objects.get_or_create(user=user)
+        return Response({ 'user': user.username, 'token': token.key, 'swirl_version': SWIRL_VERSION, 'is_superuser': user.is_superuser, 'edition': 'community' })
+
+    def _get_or_create_user(self, identity):
+        """The user whose e-mail address is *identity*, created on first
+        sign-in. Returns None when the address does not map to exactly one
+        account."""
+        matches = list(User.objects.filter(email__iexact=identity).order_by('id')[:2])
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            logger.warning('oidc_authenticate: more than one user has this e-mail address; refusing sign-in')
+            return None
+        if User.objects.filter(username__iexact=identity).exists():
+            logger.warning('oidc_authenticate: a user with this username has a different e-mail address; refusing sign-in')
+            return None
+
+        # Provision a regular (non-privileged) user. OIDC sign-in must
+        # never confer superuser/staff rights, and these accounts
+        # authenticate via the token flow only, so they get no usable
+        # password (no shared Basic-auth backdoor).
+        user = User.objects.create_user(
+            username=identity,
+            email=identity,
+            is_superuser=False,
+            is_staff=False
+        )
+        user.set_unusable_password()
+        user.save()
+        return user
 
 
 @extend_schema(exclude=True)  # This excludes the entire viewset from Swagger documentation
@@ -343,10 +399,18 @@ class SearchProviderViewSet(viewsets.ModelViewSet):
         shared_providers = SearchProvider.objects.filter(shared=True)
         self.queryset = shared_providers | SearchProvider.objects.filter(owner=self.request.user)
 
-        serializer = SearchProviderNoCredentialsSerializer(self.queryset, many=True)
         if self.request.user.is_superuser:
-            serializer = SearchProviderSerializer(self.queryset, many=True)
-        return Response(paginate(serializer.data, self.request), status=status.HTTP_200_OK)
+            data = SearchProviderSerializer(self.queryset, many=True).data
+        else:
+            # The user's own providers without their credentials; other
+            # users' shared providers without anything the connector signs
+            # in with.
+            data = [
+                (SearchProviderNoCredentialsSerializer if provider.owner_id == self.request.user.id
+                 else SearchProviderSharedSerializer)(provider).data
+                for provider in self.queryset
+            ]
+        return Response(paginate(data, self.request), status=status.HTTP_200_OK)
 
     ########################################
 
@@ -401,7 +465,7 @@ class SearchProviderViewSet(viewsets.ModelViewSet):
         searchprovider = SearchProvider.objects.get(pk=pk)
 
         if not self.request.user == searchprovider.owner:
-            serializer = SearchProviderNoCredentialsSerializer(searchprovider)
+            serializer = SearchProviderSharedSerializer(searchprovider)
         else:
             serializer = SearchProviderSerializer(searchprovider)
 
@@ -477,6 +541,16 @@ class SearchProviderViewSet(viewsets.ModelViewSet):
         if not (provider.owner == request.user or provider.shared):
             return Response(status=status.HTTP_403_FORBIDDEN)
 
+        # A provider that has been switched off is tested by its owner or an
+        # administrator only; a search would not run it for anyone else.
+        if not provider.active and not (provider.owner == request.user or request.user.is_superuser):
+            return Response(status=status.HTTP_403_FORBIDDEN)
+
+        # The test sends a request to the source, so it is not taken from a
+        # link on another site.
+        if is_cross_site_session_request(request):
+            return Response(status=status.HTTP_403_FORBIDDEN)
+
         # Create a transient Search object for the test query
         test_query = request.GET.get('q', 'test')
         try:
@@ -504,6 +578,261 @@ class SearchProviderViewSet(viewsets.ModelViewSet):
 ########################################
 ########################################
 
+########################################
+########################################
+
+#: Query params the Backstage engine module sends (TECH_DESIGN section 3.5).
+#: They are parked on Search.query_template_json['backstage'] so the
+#: TantivyIndex connector can read them. Every other connector ignores them.
+BACKSTAGE_QUERY_KEY = 'backstage'
+
+
+#: Clamp for ?backstage_timeout_ms, in seconds. The lower bound keeps a typo
+#: from making every federation fail; the upper bound is the same ceiling
+#: TimeoutMiddleware uses for rag_timeout.
+BACKSTAGE_MIN_TIMEOUT = 1
+BACKSTAGE_MAX_TIMEOUT = 180
+
+#: Clamp for ?results_requested.
+MIN_RESULTS_REQUESTED = 1
+MAX_RESULTS_REQUESTED = 1000
+
+#: Marker the TantivyIndex connector writes when a requested Backstage type has
+#: no live generation. Kept in sync with
+#: swirl.connectors.tantivy_index.MISSING_INDEX_MARKER and its template, which
+#: is "__MISSING_INDEX__ types=<missing> live=<requested types that are live>".
+#: live= may be empty, and is absent altogether on a marker written by an older
+#: connector, which reads the same way: no requested type is live.
+MISSING_INDEX_MARKER = '__MISSING_INDEX__'
+_MISSING_INDEX_RE = re.compile(re.escape(MISSING_INDEX_MARKER)
+                               + r'\s+types=([^\s]+)(?:\s+live=([^\s]*))?')
+
+
+def backstage_query_params(request):
+    """Read the Backstage query params off a request.
+
+    backstage_types is a comma list, backstage_filters is a JSON object and
+    backstage_timeout_ms is the federation timeout for this query in
+    milliseconds. Returns {} when none is present, so nothing is stored for an
+    ordinary search. A malformed value is logged and ignored rather than
+    failing the search.
+    """
+    block = {}
+    raw_types = request.GET.get('backstage_types', '')
+    if raw_types:
+        types = [part.strip() for part in raw_types.split(',') if part.strip()]
+        if types:
+            block['types'] = types
+    raw_filters = request.GET.get('backstage_filters', '')
+    if raw_filters:
+        try:
+            filters = json.loads(raw_filters)
+        except (ValueError, TypeError) as err:
+            logger.warning(f'{module_name}: ignoring malformed backstage_filters: {err}')
+            filters = None
+        if isinstance(filters, dict) and filters:
+            block['filters'] = filters
+        elif filters is not None and not isinstance(filters, dict):
+            logger.warning(f'{module_name}: backstage_filters must be a JSON object, ignoring it')
+    raw_timeout = request.GET.get('backstage_timeout_ms', '')
+    if raw_timeout:
+        try:
+            seconds = int(round(int(raw_timeout) / 1000.0))
+        except (ValueError, TypeError):
+            logger.warning(f'{module_name}: ignoring malformed backstage_timeout_ms: {raw_timeout}')
+            seconds = None
+        if seconds is not None:
+            block['timeout'] = max(BACKSTAGE_MIN_TIMEOUT,
+                                   min(BACKSTAGE_MAX_TIMEOUT, seconds))
+    if not block:
+        return {}
+    return {BACKSTAGE_QUERY_KEY: block}
+
+
+def results_requested_param(request, default=10):
+    """Read ?results_requested, the page size for the mixed result list."""
+    raw = request.GET.get('results_requested', '')
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except (ValueError, TypeError):
+        logger.warning(f'{module_name}: ignoring malformed results_requested: {raw}')
+        return default
+    return max(MIN_RESULTS_REQUESTED, min(MAX_RESULTS_REQUESTED, value))
+
+
+def _missing_index_marker_groups(messages):
+    """Yield the (missing, live) group pair of every marker in a messages list.
+
+    The connector cannot put a dict into Result.messages, which the mixer
+    natsorts as strings, so it writes a marker line instead and this reads it
+    back.
+    """
+    for message in messages or []:
+        if not isinstance(message, str):
+            continue
+        match = _MISSING_INDEX_RE.search(message)
+        if match:
+            yield match.group(1), match.group(2)
+
+
+def _split_marker_types(raw):
+    return [name for name in (raw or '').split(',') if name]
+
+
+def missing_index_types(messages):
+    """The Backstage types that have no live index, sorted, from the markers.
+
+    Empty when there is no marker.
+    """
+    found = []
+    for missing, _live in _missing_index_marker_groups(messages):
+        found.extend(_split_marker_types(missing))
+    return sorted(set(found))
+
+
+def live_index_types(messages):
+    """The requested Backstage types that do have a live index, from the markers.
+
+    Sorted, and empty both when there is no marker and when a marker reports
+    that none of the requested types is live.
+    """
+    found = []
+    for _missing, live in _missing_index_marker_groups(messages):
+        found.extend(_split_marker_types(live))
+    return sorted(set(found))
+
+
+def requested_backstage_types(request):
+    """The Backstage types this request asked for, from ?backstage_types.
+
+    Empty when the request did not name any, which includes the case where the
+    types came from the SearchProvider rather than the query.
+    """
+    if request is None or getattr(request, 'GET', None) is None:
+        return []
+    block = backstage_query_params(request).get(BACKSTAGE_QUERY_KEY) or {}
+    return block.get('types') or []
+
+
+def apply_missing_index(results, request=None):
+    """Turn the connector's marker into the shape the Backstage engine reads.
+
+    The hard failure is reserved for the query that could never be served:
+    every requested Backstage type is missing a live index and nothing at all
+    came back. Then this returns a DRF Response, HTTP 404 with
+    {"error": "missing_index", "types": [...]}.
+
+    Every other case is the soft path: None is returned after adding
+    {"type": "__MISSING_INDEX__", "types": [...]} to the messages array of the
+    envelope, which is left otherwise untouched, and the caller answers 200.
+    In particular, when at least one requested type is live the answer is 200
+    even though the query matched nothing. Zero results from a live index is an
+    answer, and turning it into an error page is what broke every no-match
+    search in Backstage.
+
+    A type counts as live either because the connector said so in the marker or
+    because the request asked for it and no marker calls it missing; the second
+    form covers a type served by some other provider.
+    """
+    if not isinstance(results, dict):
+        return None
+    envelope_messages = results.get('messages')
+    types = missing_index_types(envelope_messages)
+    if not types:
+        return None
+    live = live_index_types(envelope_messages)
+    served = [name for name in requested_backstage_types(request)
+              if name not in types]
+    if not live and not served and not results.get('results'):
+        logger.warning(f'{module_name}: no live Backstage index for {types}')
+        return Response({'error': 'missing_index', 'types': types},
+                        status=status.HTTP_404_NOT_FOUND)
+    messages = results.get('messages')
+    if not isinstance(messages, list):
+        messages = []
+        results['messages'] = messages
+    messages.append({'type': MISSING_INDEX_MARKER, 'types': types})
+    return None
+
+
+#: Fields whose plain value must not carry SWIRL's highlight markers on the
+#: Backstage path, and where the marked-up version belongs instead.
+BACKSTAGE_HIGHLIGHT_FIELDS = (
+    ('title', 'title_hit_highlights'),
+    ('body', 'body_hit_highlights'),
+)
+
+
+def is_backstage_request(request):
+    """Whether this request came from the Backstage engine module.
+
+    Either it carries the Backstage query params, or it was authenticated with
+    a verified Backstage plugin token. Galaxy satisfies neither, which is what
+    keeps the highlight handling below off the Galaxy path.
+    """
+    if request is None:
+        return False
+    if isinstance(getattr(request, 'backstage_principal', None), BackstagePrincipal):
+        return True
+    params = getattr(request, 'GET', None)
+    if params is None:
+        return False
+    return bool(params.get('backstage_types') or params.get('backstage_filters'))
+
+
+def move_highlights_out_of_the_plain_fields(results, request=None):
+    """Give Backstage clean title and body, and the markers in the hit lists.
+
+    SWIRL's relevancy processor writes the marked-up text back over `title` and
+    `body`, which is what Galaxy renders. Backstage renders the document text
+    as plain text, so those markers arrived on screen as literal `<em>`, while
+    `highlight.fields` stayed empty because the engine only reads
+    `title_hit_highlights` and `body_hit_highlights` - and for a federated
+    result those were empty.
+
+    On the Backstage path only, the marked-up value is moved into the hit
+    highlight list (when the provider did not already supply one) and the plain
+    field is stripped. Nothing here runs for Galaxy.
+
+    Returns the number of fields changed, for the tests.
+    """
+    if not is_backstage_request(request):
+        return 0
+    if not isinstance(results, dict):
+        return 0
+    rows = results.get('results')
+    if not isinstance(rows, list):
+        return 0
+
+    start = settings.SWIRL_HIGHLIGHT_START_CHAR
+    end = settings.SWIRL_HIGHLIGHT_END_CHAR
+    changed = 0
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        for field, highlight_field in BACKSTAGE_HIGHLIGHT_FIELDS:
+            value = row.get(field)
+            if not isinstance(value, str) or start not in value:
+                continue
+            existing = row.get(highlight_field)
+            if not isinstance(existing, list) or not any(existing):
+                # The connector produced no highlight of its own, so the marked
+                # up plain field is the only one there is: keep it here.
+                row[highlight_field] = [value]
+            row[field] = value.replace(start, '').replace(end, '')
+            changed += 1
+    return changed
+
+
+def is_cross_site_session_request(request):
+    """True when the request is signed in by the session cookie alone and the
+    browser marks it as started by another site. A link on another site can
+    carry the cookie; it cannot add a token or Basic header."""
+    return (isinstance(request.successful_authenticator, SessionAuthentication)
+            and request.headers.get('Sec-Fetch-Site', '').lower() == 'cross-site')
+
 class SearchViewSet(viewsets.ModelViewSet):
     """
     API endpoint for managing Search objects.
@@ -518,6 +847,14 @@ class SearchViewSet(viewsets.ModelViewSet):
     """
     queryset = Search.objects.all()
     serializer_class = SearchSerializer
+    # BackstagePrincipalAuthentication first so a verified Backstage plugin
+    # token reaches this view as its 'backstage:<entity ref>' user. The
+    # middleware has already set request.user; without this class DRF resolves
+    # it back to AnonymousUser on every method that SessionAuthentication's CSRF
+    # check rejects (TECH_DESIGN sections 3.3 and 3.5). It claims only requests
+    # that carry a verified Backstage principal, so it returns None for every
+    # Galaxy request and the develop chain below runs unchanged.
+    #
     # OptionalTokenAuthentication FIRST so the explicit `Authorization: Token`
     # header Galaxy sends wins cleanly when valid (bypasses CSRF enforcement
     # on unsafe methods — the original 403 cascade on the search-history
@@ -528,8 +865,10 @@ class SearchViewSet(viewsets.ModelViewSet):
     # AuthenticationFailed. That hands control to SessionAuthentication,
     # which authenticates via the session cookie set during form login.
     # Stock TokenAuth would have short-circuited the chain at 401, which is
-    # what regressed the QA suite on 4.5.0.3.
-    authentication_classes = [OptionalTokenAuthentication, SessionAuthentication, BasicAuthentication]
+    # what regressed the QA suite on 4.5.0.3. It replaces the stock
+    # TokenAuthentication the Backstage branch had at the tail of this list.
+    authentication_classes = [BackstagePrincipalAuthentication, OptionalTokenAuthentication,
+                              SessionAuthentication, BasicAuthentication]
 
     def report(self):
         return self.queryset
@@ -570,7 +909,9 @@ class SearchViewSet(viewsets.ModelViewSet):
             # run search
             logger.debug(f"{module_name}: Search.create() from ?q")
             try:
-                new_search = Search.objects.create(query_string=query_string,searchprovider_list=providers,owner=self.request.user, tags=tags)
+                new_search = Search.objects.create(query_string=query_string,searchprovider_list=providers,owner=self.request.user, tags=tags,
+                                                   results_requested=results_requested_param(request),
+                                                   query_template_json=backstage_query_params(request))
             except Error as err:
                 self.error(f'Search.create() failed: {err}')
             new_search.status = 'NEW_SEARCH'
@@ -611,7 +952,9 @@ class SearchViewSet(viewsets.ModelViewSet):
             try:
                 # security review for 1.7 - OK, created with owner
                 new_search = Search.objects.create(query_string=query_string,searchprovider_list=providers,owner=self.request.user,
-                                                   pre_query_processors=pre_query_processor_single_list,tags=tags)
+                                                   pre_query_processors=pre_query_processor_single_list,tags=tags,
+                                                   results_requested=results_requested_param(request),
+                                                   query_template_json=backstage_query_params(request))
             except Error as err:
                 self.error(f'Search.create() failed: {err}')
             new_search.status = 'NEW_SEARCH'
@@ -644,6 +987,13 @@ class SearchViewSet(viewsets.ModelViewSet):
                     message = f'Error: TypeError: {err}'
                     logger.error(f'{module_name}: {message}')
                     return
+                # Backstage missing-index signalling (engine module contract):
+                # 404 when nothing could be served, a structured message when
+                # other providers still returned results.
+                missing = apply_missing_index(results, request)
+                if missing is not None:
+                    return missing
+                move_highlights_out_of_the_plain_fields(results, request)
                 return Response(paginate(results, self.request), status=status.HTTP_200_OK)
             else:
                 time.sleep(1)
@@ -657,6 +1007,10 @@ class SearchViewSet(viewsets.ModelViewSet):
             rerun_id = int(request.GET['rerun'])
 
         if rerun_id:
+            # Rerun discards stored results, so it is not taken from a link
+            # on another site.
+            if is_cross_site_session_request(request):
+                return Response(status=status.HTTP_403_FORBIDDEN)
             # check permissions
             if not (request.user.has_perm('swirl.change_search') and request.user.has_perm('swirl.delete_result') and request.user.has_perm('swirl.add_result') and request.user.has_perm('swirl.change_result')):
                 logger.warning(f"User {self.request.user} needs permissions change_search({request.user.has_perm('swirl.change_search')}), delete_result({request.user.has_perm('swirl.delete_result')}), add_result({request.user.has_perm('swirl.add_result')}), change_result({request.user.has_perm('swirl.change_result')})")
@@ -690,6 +1044,8 @@ class SearchViewSet(viewsets.ModelViewSet):
             update_id = request.GET['update']
 
         if update_id:
+            if is_cross_site_session_request(request):
+                return Response(status=status.HTTP_403_FORBIDDEN)
             # check permissions
             if not (request.user.has_perm('swirl.change_search') and request.user.has_perm('swirl.change_result')):
                 logger.warning(f"User {self.request.user} needs permissions change_search({request.user.has_perm('swirl.change_search')}), change_result({request.user.has_perm('swirl.change_result')})")
@@ -698,6 +1054,7 @@ class SearchViewSet(viewsets.ModelViewSet):
             if not Search.objects.filter(id=update_id, owner=self.request.user).exists():
                 return Response('Result Object Not Found', status=status.HTTP_404_NOT_FOUND)
             logger.debug(f"{module_name}: ?update!")
+            search = Search.objects.get(id=update_id, owner=self.request.user)
             search.status = 'UPDATE_SEARCH'
             search.save()
             logger.info(f"{request.user} update {update_id}")
@@ -841,6 +1198,23 @@ class DetailSearchRagView(APIView):
 
     def get(self, request):
         logger.debug(f"DetailSearchRagView: {request.GET}")
+        # The answer belongs to the search it was generated for, and generating
+        # it reads and replaces that search's stored result. Only the owner of
+        # the search may do either. An unknown id and another user's id get the
+        # same answer.
+        search_id = request.GET.get('search_id')
+        if search_id is None or not str(search_id).strip():
+            # There is no answer to look up without a search.
+            return Response('search_id is required', status=status.HTTP_400_BAD_REQUEST)
+        if search_id is not None:
+            if not request.user.is_authenticated:
+                return Response('Search Object Not Found', status=status.HTTP_404_NOT_FOUND)
+            try:
+                owned = Search.objects.filter(pk=int(search_id), owner=request.user).exists()
+            except (TypeError, ValueError):
+                owned = False
+            if not owned:
+                return Response('Search Object Not Found', status=status.HTTP_404_NOT_FOUND)
         search_rag = SearchRag(request)
         result = search_rag.process_rag()
         serializer = DetailSearchRagSerializer(result)
@@ -854,7 +1228,7 @@ class DetailSearchRagView(APIView):
 class ResultViewSet(viewsets.ModelViewSet):
     """
     API endpoint for managing Result objects, including Mixed Results
-    Use GET to list all, POST to create a new one.
+    Use GET to list all. Results are created by running a search.
     Add /<id>/ to DELETE, PUT or PATCH one.
     Add ?search_id=<search_id> to the base URL to view mixed results with the default mixer
     Add &result_mixer=<MixerName> to the above URL specify the result mixer to use
@@ -863,7 +1237,13 @@ class ResultViewSet(viewsets.ModelViewSet):
     """
     queryset = Result.objects.all()
     serializer_class = ResultSerializer
-    authentication_classes = [SessionAuthentication, BasicAuthentication]
+    # A Backstage user follows Search.result_url to this view, so it accepts the
+    # same principal the search endpoint does.
+    authentication_classes = [BackstagePrincipalAuthentication,
+                              SessionAuthentication, BasicAuthentication]
+    # Results are written by a search, never through the API. The inherited
+    # create had no owner to give a row and ended in a server error.
+    http_method_names = ['get', 'put', 'patch', 'delete', 'head', 'options']
 
     def list(self, request):
         # check permissions
@@ -934,6 +1314,9 @@ class ResultViewSet(viewsets.ModelViewSet):
                     message = f'Error: TypeError: {err}'
                     logger.error(f'{module_name}: {message}')
                     return
+                # Page N of a Backstage query comes through here, so it needs
+                # the same clean title and body as page 0.
+                move_highlights_out_of_the_plain_fields(results, request)
                 return Response(paginate(results, self.request), status=status.HTTP_200_OK)
             else:
                 return Response('Result Object Not Ready Yet', status=status.HTTP_503_SERVICE_UNAVAILABLE)
@@ -979,6 +1362,11 @@ class ResultViewSet(viewsets.ModelViewSet):
         result.date_updated = datetime.now()
         serializer = ResultSerializer(instance=result, data=request.data)
         serializer.is_valid(raise_exception=True)
+        # A result stays within its owner's searches: it cannot be attached
+        # to a search that belongs to someone else.
+        search = serializer.validated_data.get('search_id')
+        if search is not None and search.owner_id != self.request.user.id:
+            return Response('Search Object Not Found', status=status.HTTP_404_NOT_FOUND)
         # security review for 1.7 - OK, saved with owner
         serializer.save(owner=self.request.user)
         return Response(serializer.data, status=status.HTTP_200_OK)
@@ -1007,6 +1395,24 @@ class ResultViewSet(viewsets.ModelViewSet):
 ########################################
 ########################################
 
+class StaffWithModelPermissions(DjangoModelPermissions):
+    """
+    Staff may read. Adding, changing or deleting needs the model permission
+    for that action, and only a superuser may change or delete a superuser.
+    """
+
+    def has_permission(self, request, view):
+        if not (request.user and request.user.is_staff):
+            return False
+        return super().has_permission(request, view)
+
+    def has_object_permission(self, request, view, obj):
+        if request.method in SAFE_METHODS:
+            return True
+        if isinstance(obj, User) and obj.is_superuser:
+            return request.user.is_superuser
+        return True
+
 class UserViewSet(viewsets.ModelViewSet):
     """
     API endpoint that allows management of Users objects.
@@ -1016,6 +1422,9 @@ class UserViewSet(viewsets.ModelViewSet):
     queryset = User.objects.all().order_by('-date_joined')
     serializer_class = UserSerializer
     authentication_classes = [SessionAuthentication, BasicAuthentication]
+    # User management is for administrators (staff accounts) who hold the
+    # matching model permission, as in the admin.
+    permission_classes = [StaffWithModelPermissions]
 
 ########################################
 ########################################
@@ -1029,6 +1438,9 @@ class GroupViewSet(viewsets.ModelViewSet):
     queryset = Group.objects.all()
     serializer_class = GroupSerializer
     authentication_classes = [SessionAuthentication, BasicAuthentication]
+    # Group management is for administrators (staff accounts) who hold the
+    # matching model permission, as in the admin.
+    permission_classes = [StaffWithModelPermissions]
 
 ########################################
 ########################################
@@ -1135,6 +1547,12 @@ class QueryTransformViewSet(viewsets.ModelViewSet):
         return self.update(request, pk)
 
 def query_transform_form(request):
+    # The form creates a QueryTransform owned by the caller, so it needs what
+    # the API needs for the same thing: a signed-in user who may add one.
+    if not request.user.is_authenticated:
+        return redirect(f"/swirl/api-auth/login?next={request.path}")
+    if not request.user.has_perm('swirl.add_querytransform'):
+        return HttpResponseForbidden()
     if request.method == 'POST':
         form = QueryTransformForm(request.POST, request.FILES)
         if form.is_valid():
@@ -1163,9 +1581,13 @@ def query_transform_form(request):
     return render(request, 'query_transform.html', {'form': form})
 
 @extend_schema(exclude=True)  # This excludes the entire viewset from Swagger documentation
-class BrandingConfigurationViewSet(viewsets.ModelViewSet):
+class BrandingConfigurationViewSet(viewsets.ViewSet):
     """
     fetch logos unconditionally from the upload
+
+    Read only: the list route is all there is. There is no model behind
+    it, so the create, update, delete and detail routes of a model viewset
+    had nothing to work on and ended in a server error.
     """
 
     def list(self, request):
@@ -1307,6 +1729,19 @@ class FetchDocumentView(APIView):
         content_type = dl_resp.headers.get('Content-Type', 'application/octet-stream').split(';')[0].strip()
         return dl_resp.content, content_type
 
+    # How many of the caller's most recent result sets are looked through for
+    # the requested url.
+    RESULT_SETS_SEARCHED = 200
+
+    @staticmethod
+    def _same_document(url_a: str, url_b: str) -> bool:
+        """True when two urls name the same document, ignoring encoding, a fragment and a trailing slash."""
+        from urllib.parse import unquote, urldefrag
+
+        def plain(url):
+            return unquote(urldefrag(str(url).strip())[0]).rstrip('/')
+        return bool(url_a) and bool(url_b) and plain(url_a) == plain(url_b)
+
     def get(self, request):
         from swirl.web_page import PageFetcherFactory
         from urllib.parse import urlparse
@@ -1314,6 +1749,23 @@ class FetchDocumentView(APIView):
         fetch_url = request.GET.get('url', '').strip()
         if not fetch_url:
             return Response({'error': 'url parameter is required'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # This endpoint fetches a document found by a search. It only fetches
+        # a url that one of the caller's own searches returned, and (below)
+        # uses a provider's page-fetch settings only for a url that provider
+        # returned.
+        NOT_A_RESULT = object()
+        result_provider_id = NOT_A_RESULT
+        recent = Result.objects.filter(owner=request.user).order_by('-id')[:self.RESULT_SETS_SEARCHED]
+        for result in recent:
+            items = result.json_results if isinstance(result.json_results, list) else []
+            if any(isinstance(item, dict) and self._same_document(item.get('url'), fetch_url) for item in items):
+                result_provider_id = result.provider_id
+                break
+        if result_provider_id is NOT_A_RESULT:
+            logger.warning(f"FetchDocumentView: {request.user} asked for a url that is not in their results")
+            return Response({'error': 'url is not in the results of any of your recent searches'},
+                            status=status.HTTP_404_NOT_FOUND)
 
         # ── SharePoint URLs: use Graph two-step fetch (metadata → downloadUrl) ──
         if self._is_sharepoint_url(fetch_url):
@@ -1336,8 +1788,15 @@ class FetchDocumentView(APIView):
         options = {"cache": "false"}
 
         if provider_id:
+            # Use a provider's page-fetch settings only for a caller who could
+            # search that provider: its owner, or anyone when it is shared.
+            # Any other id is treated like one that does not exist.
             try:
                 provider = SearchProvider.objects.get(pk=int(provider_id))
+                if provider.owner_id != request.user.id and not provider.shared:
+                    raise SearchProvider.DoesNotExist
+                if provider.id != result_provider_id:
+                    raise SearchProvider.DoesNotExist
                 cfg = provider.page_fetch_config_json or {}
                 if isinstance(cfg, dict):
                     options.update(cfg)
@@ -1394,10 +1853,16 @@ class AIProviderViewSet(viewsets.ModelViewSet):
             AIProvider.objects.filter(owner=request.user)
         )
         if request.user.is_superuser:
-            serializer = AIProviderSerializer(qs, many=True)
+            data = AIProviderSerializer(qs, many=True).data
         else:
-            serializer = AIProviderNoCredentialsSerializer(qs, many=True)
-        return Response(paginate(serializer.data, request), status=status.HTTP_200_OK)
+            # The user's own providers without their api_key; other users'
+            # shared providers without anything the provider signs in with.
+            data = [
+                (AIProviderNoCredentialsSerializer if provider.owner_id == request.user.id
+                 else AIProviderSharedSerializer)(provider).data
+                for provider in qs
+            ]
+        return Response(paginate(data, request), status=status.HTTP_200_OK)
 
     def create(self, request):
         if not request.user.has_perm('swirl.add_aiprovider'):
@@ -1423,7 +1888,7 @@ class AIProviderViewSet(viewsets.ModelViewSet):
         if request.user == obj.owner or request.user.is_superuser:
             serializer = AIProviderSerializer(obj)
         else:
-            serializer = AIProviderNoCredentialsSerializer(obj)
+            serializer = AIProviderSharedSerializer(obj)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def update(self, request, pk=None, partial=False):

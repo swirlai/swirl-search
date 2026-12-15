@@ -18,17 +18,23 @@ jobs:
         ports:
           - 6379:6379
     steps:
+      # The ubuntu-26.04 runner image mounts /tmp as a quota'd RAM tmpfs (actions/runner-images#14777);
+      # pip unpacking the torch/CUDA wheels there can hit the quota with "Disk quota exceeded". RUNNER_TEMP
+      # is on disk on every image, so keep temp files there. Harmless on ubuntu-24.04. DS-5745.
+      - name: Keep temp files on disk, not the tmpfs /tmp
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+
       - name: Checkout the Code
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
       - name: Login to Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.SBS_DOCKER_USER }}
           password: ${{ secrets.SBS_DOCKER_PAT }}
       - name: Set Up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
-          python-version: '3.13.12'
+          python-version: '3.14.11'
           cache: 'pip'
       - name: Install Swirl
         run: ./install.sh
@@ -49,38 +55,22 @@ jobs:
           SWIRL_RAG_MODEL: gpt-4.1
           SWIRL_REWRITE_MODEL: gpt-4.1
           SWIRL_QUERY_MODEL: gpt-4.1
-      - name: PATCH the Web PSE Config
+      # The Google Programmable Search providers left the shipped set (Google ends
+      # the Custom Search JSON API on 2027-01-01), and with them the steps that
+      # gave them a key here. The Wikipedia provider needs no key; it ships
+      # inactive, so switch it on for the QA suite's web searches.
+      - name: Activate the Wikipedia web source
         env:
-          JSON: ${{ secrets.QA_PSE_WEB }}
-          API_ENDPOINT: http://localhost:8000/swirl/searchproviders/1/
+          API_BASE: http://localhost:8000/swirl/searchproviders/
           PASSWORD: ${{ secrets.QA_ADMIN_PW }}
         run: |
           sleep 15
-          curl -X PATCH "$API_ENDPOINT" \
+          ID=$(curl -sS -u admin:"$PASSWORD" "$API_BASE" | python3 -c "import json,sys; print(next(p['id'] for p in json.load(sys.stdin) if p['name'] == 'Web - Wikipedia (wikipedia.org)'))")
+          curl -X PATCH "$API_BASE$ID/" \
             -u admin:"$PASSWORD" \
             -H "Content-Type: application/json" \
-            -d "$JSON"
-      # DS-5598: LinkedIn was removed from SearchProviders/preloaded.json
-      # (it was a Google PSE flavour pointing at linkedin.com that the team
-      # is not maintaining). The previous "PATCH the LinkedIn PSE Config"
-      # step targeted provider ID 3, which after the removal is no longer
-      # LinkedIn — it's "Docs - SWIRL". Removing this step
-      # avoids overwriting the Documentation provider's config with the
-      # stale LinkedIn PSE secret.
-      #
-      # The SWIRL Docs PSE config moved from provider ID 4 -> ID 3 because
-      # LinkedIn no longer occupies a slot above it; the API_ENDPOINT
-      # below is updated to match.
-      - name: PATCH the SWIRL Docs PSE Config
-        env:
-          JSON: ${{ secrets.QA_PSE_DOCS }}
-          API_ENDPOINT: http://localhost:8000/swirl/searchproviders/3/
-          PASSWORD: ${{ secrets.QA_ADMIN_PW }}
-        run: |
-          curl -X PATCH "$API_ENDPOINT" \
-            -u admin:"$PASSWORD" \
-            -H "Content-Type: application/json" \
-            -d "$JSON"
+            -d '{"active": true}' \
+            -sS -o /dev/null -w 'HTTP %{http_code}\n'
       - name: Decode BigQuery token and create JSON file
         run: |
           echo "$BIGQUERY_TOKEN_BASE64" | base64 --decode > "${{ github.workspace }}/token.json"
@@ -116,7 +106,7 @@ jobs:
             sh -c "behave --tags=qa_suite,community --exclude nl_research"
       - name: Upload Log Files
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: log-files
           path: |

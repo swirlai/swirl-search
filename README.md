@@ -58,6 +58,8 @@ docker-compose pull && docker-compose up
 
 Then open <http://localhost:8000/galaxy>, log in with `admin` / `password`, and run a search. SWIRL comes ready to search Arxiv, European PMC and Google News out of the box.
 
+That password is public. To replace it, set `SWIRL_ADMIN_PASSWORD` before starting (`export SWIRL_ADMIN_PASSWORD='...'`); SWIRL logs a warning while the shipped one is still in use.
+
 [![SWIRL Galaxy UI: federated, ranked results across your sources](https://github.com/swirlai/swirl-search/raw/main/docs/images/swirl5_galaxy_results.png)](https://www.swirlaiconnect.com)
 
 > Note: the Docker version does not retain data or configuration when shut down. For a persistent install, see the [Quick Start Guide](https://docs.swirlaiconnect.com/quick-start). Watch the [60-second video tutorial](https://www.youtube.com/watch?v=Ypn4XvSJfcQ) to get going.

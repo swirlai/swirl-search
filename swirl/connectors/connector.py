@@ -7,6 +7,7 @@
 from sys import path
 from os import environ
 import time
+import urllib.parse
 import copy
 
 import django
@@ -29,8 +30,15 @@ from swirl.connectors.utils import get_mappings_dict
 from swirl.processors import *
 from swirl.processors.utils import result_processor_feedback_merge_records
 from swirl.processors.transform_query_processor_utils import get_query_processor_or_transform
+from swirl.scope import mark_shared_visibility, warn_if_unrestricted
 
 SWIRL_RP_SKIP_TAG = 'SW_RESULT_PROCESSOR_SKIP'
+
+# What replaces a provider credential value in saved provider queries, messages
+# and log lines; values shorter than the minimum are too short to be told apart
+# from ordinary text and are left alone.
+CREDENTIAL_PLACEHOLDER = '<credential>'
+CREDENTIAL_VALUE_MIN_LENGTH = 4
 
 ########################################
 
@@ -92,10 +100,35 @@ class Connector:
 
     ########################################
 
+    def withhold_credentials(self, text):
+        """
+        Return text with the provider's credential values replaced.
+
+        Credentials of the form key=value are substituted into the request the
+        connector sends, so they are part of the provider query and of any
+        message that quotes it. Those are saved with the search and shown to
+        whoever ran it, and written to the log; the value itself is not.
+        """
+        if not text or not isinstance(text, str):
+            return text
+        credentials = getattr(getattr(self, 'provider', None), 'credentials', None)
+        if not credentials or not isinstance(credentials, str):
+            return text
+        for entry in credentials.split(','):
+            if '=' not in entry:
+                continue
+            value = entry[entry.find('=') + 1:].strip()
+            if len(value) < CREDENTIAL_VALUE_MIN_LENGTH:
+                continue
+            for form in {value, urllib.parse.quote(value, safe=''), urllib.parse.quote_plus(value)}:
+                text = text.replace(form, CREDENTIAL_PLACEHOLDER)
+        return text
+
     def message(self, message):
-        self.messages.append(f'[{datetime.now()}] {message}')
+        self.messages.append(f'[{datetime.now()}] {self.withhold_credentials(str(message))}')
 
     def error(self, message, save_results=True):
+        message = self.withhold_credentials(str(message))
         logger.error(f'{self}: {message}')
         self.message(f'Error: {self}: {message}')
         self.status = 'ERROR'
@@ -104,7 +137,7 @@ class Connector:
 
 
     def warning(self, message):
-        logger.warning(f'{self}: {message}')
+        logger.warning(f'{self}: {self.withhold_credentials(str(message))}')
 
     ########################################
 
@@ -115,6 +148,11 @@ class Connector:
         '''
 
         self.start_time = time.time()
+
+        # A provider whose tag has a scope rule but which was activated with
+        # the config.swirl.scope_unrestricted bypass gets a warning on every
+        # federate, not only when the flag is set. See swirl/scope.py.
+        warn_if_unrestricted(self.provider)
 
         if self.status == 'READY':
             self.status = 'FEDERATING'
@@ -198,7 +236,7 @@ class Connector:
         for processor in processor_list:
             logger.debug(f"{self}: invoking query processor: {processor}")
             try:
-                processed_query = get_query_processor_or_transform(processor, query_temp, self.provider.query_mappings, self.provider.tags, self.search_user).process()
+                processed_query = get_query_processor_or_transform(processor, query_temp, self.provider.query_mappings, self.provider.tags, self.search_user, self.provider.owner).process()
             except (NameError, TypeError, ValueError) as err:
                 self.error(f'{processor}: {err.args}, {err}')
                 return
@@ -341,6 +379,7 @@ class Connector:
 
         if not processor_list:
             self.processed_results = self.results
+            mark_shared_visibility(self.provider, self.processed_results)
             self.status = 'READY'
             return
 
@@ -353,7 +392,7 @@ class Connector:
             logger.debug(f"{self}: invoking processor: process results {processor}")
             last_results = copy.deepcopy(self.results)
             try:
-                proc = alloc_processor(processor=processor)(self.results, self.provider, self.query_string_to_provider, request_id=self.request_id,
+                proc = alloc_processor(processor=processor, kind=ResultProcessor)(self.results, self.provider, self.query_string_to_provider, request_id=self.request_id,
                                                             result_processor_json_feedback=self.result_processor_json_feedback)
                 modified = proc.process()
                 self.results = proc.get_results()
@@ -375,6 +414,9 @@ class Connector:
             del last_results
         # end for
         self.processed_results = self.results if self.results else []
+        # Results from a provider running without a scope restriction carry the
+        # label, so the consumer can show what it is looking at.
+        mark_shared_visibility(self.provider, self.processed_results)
         self.status = 'READY'
         self.retrieved = len(self.processed_results) # adjust retrieved in case processing effected the size of the list.
 
@@ -437,7 +479,7 @@ class Connector:
         try:
             logger.debug(f"{self}: Result.create()")
             new_result = Result.objects.create(search_id=self.search, searchprovider=self.provider.name, provider_id=self.provider.id,
-                                               query_string_to_provider=self.query_string_to_provider, query_to_provider=self.query_to_provider,
+                                               query_string_to_provider=self.query_string_to_provider, query_to_provider=self.withhold_credentials(self.query_to_provider),
                                                query_processors=query_processors, result_processors=result_processors, messages=self.messages,
                                                status=self.status, found=self.found, retrieved=self.retrieved, time=f'{(end_time - self.start_time):.1f}',
                                                json_results=self.processed_results, owner=self.search.owner,result_processor_json_feedback=self.result_processor_json_feedback)
@@ -450,7 +492,7 @@ class Connector:
                 f"searchprovider={self.provider.name}, "
                 f"provider_id={self.provider.id}, "
                 f"query_string_to_provider={self.query_string_to_provider}, "
-                f"query_to_provider={self.query_to_provider}, "
+                f"query_to_provider={self.withhold_credentials(self.query_to_provider)}, "
                 f"query_processors={query_processors}, "
                 f"result_processors={result_processors}, "
                 f"messages={self.messages}, "
