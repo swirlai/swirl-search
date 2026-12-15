@@ -76,7 +76,7 @@ The Container ID in this example is `swirl-c-app-1`. It will be different if you
 
 Moments later, Docker desktop will reflect the running Container:
 
-![SWIRL running in Docker](https://docs.swirl.today/images/swirl_docker.png)
+![SWIRL running in Docker](images/swirl_docker.png)
 
 <br/>
 
