@@ -29,9 +29,9 @@ Consult the [User Guide](https://docs.swirl.today/User-Guide.html) for more deta
 Screenshots of working SearchProviders are very helpful as well, especially if the source you're connecting to is private (not-publicly searchable) or requires authentication.
 
 ## Product Documentation
-Swirl's [Product Documentation](https://docs.swirl.today/) is maintained _only on the `main` branch_ of the repo, in the `docs/` directory.  It is published to our documentation website via a GitHub Pages workflow.  When submitting PRs for documentation corrections, updates, or additions, please create a branch off of `main` and fill out the PR Template completely.
+SWIRL's [Product Documentation](https://docs.swirlaiconnect.com/) is no longer kept in this repository. To suggest a correction, an update or an addition, please open an issue here that says which page it concerns.
 
-If you submit a code change that warrants an update to the Product Documentation, or if you are adding a new feature to Swirl, we expect _a separate PR_ off `main` that contains the related documentation updates or additions.
+If you submit a code change that warrants an update to the Product Documentation, or if you are adding a new feature to SWIRL, please describe the documentation change in your PR.
 
 ## Support
 Have questions about Swirl?  Need some additional guidance on your journey toward contributing to the project?  We're here to help!
