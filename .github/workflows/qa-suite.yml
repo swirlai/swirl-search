@@ -41,7 +41,7 @@ jobs:
       - name: Setup Swirl
         run: python swirl.py setup
       - name: Install the Latest Galaxy UI
-        run: ./install-ui.sh
+        run: ./install-ui.sh -p
         env:
           MSAL_CB_PORT: 8000
           MSAL_HOST: localhost
@@ -102,7 +102,7 @@ jobs:
             -v "${{ github.workspace }}/SearchProviders:/swirl/SearchProviders:ro" \
             -v "${{ github.workspace }}/AIProviders:/swirl/AIProviders:ro" \
             -e SWIRL_PRELOADED_DIR=/swirl \
-            -t swirlai/swirl-search-qa:automated-tests-master \
+            -t swirlai/swirl-search-qa:automated-tests-develop \
             sh -c "behave --tags=qa_suite,community --exclude nl_research"
       - name: Upload Log Files
         if: always()
