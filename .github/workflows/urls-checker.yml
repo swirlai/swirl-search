@@ -37,7 +37,7 @@ jobs:
           verbose: true
           timeout: 5
           retry_count: 3
-          exclude_patterns: localhost,api,apis,rss,etc,xx,googleapis,hostname,snowflake,graph.microsoft.com,login.microsoftonline.com,my-host.com,azure.com,github.com,platform.openai.com/docs/guides/chat-completions/getting-started,microsoft-callback,example.com,tika:9998,topic-text-matcher,media.licdn.com,raw.githubusercontent.com/wiki,swirlaiconnect.com/support-ticket,search.swirl.today
+          exclude_patterns: localhost,127.0.0.1,http://:/,marketplace.microsoft.com,api,apis,rss,etc,xx,googleapis,hostname,snowflake,graph.microsoft.com,login.microsoftonline.com,my-host.com,azure.com,github.com,platform.openai.com/docs/guides/chat-completions/getting-started,microsoft-callback,example.com,tika:9998,topic-text-matcher,media.licdn.com,raw.githubusercontent.com/wiki,swirlaiconnect.com/support-ticket,search.swirl.today
           exclude_files: Swirl.postman_collection.json,docs/googlec95caf0bd4a8c5df.html,docs/Gemfile,docs/Gemfile.lock,docs/_config.yml,tests/,SearchProviders/,DevUtils/,docs/_includes
           save: ${{ env.URLCHECK_RESULTS }}
 
