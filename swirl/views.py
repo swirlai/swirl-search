@@ -963,7 +963,17 @@ class SearchViewSet(viewsets.ModelViewSet):
             logger.info(f"{request.user} search_qs {new_search.id}")
             res = run_search(new_search.id, get_session_data_with_db_fallback(request), request=request)
             if not res:
+                # run_search saves the status on its own instance; re-read it
+                new_search.refresh_from_db()
                 logger.info(f'Search failed: {new_search.status}!!')
+                # A providers filter that matches nothing is the caller's
+                # mistake, not a server fault: answer 400 so an API client can
+                # correct the providers argument instead of retrying.
+                if providers and new_search.status in ('ERR_NO_SEARCHPROVIDERS', 'ERR_NO_ACTIVE_SEARCHPROVIDERS'):
+                    return Response(
+                        f'No active SearchProviders matched providers={providers}; specify valid provider ids, names or tags',
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
                 return Response(f'Search failed: {new_search.status}!!', status=status.HTTP_500_INTERNAL_SERVER_ERROR)
             if not Search.objects.filter(id=new_search.id).exists():
                 logger.info('Search object creation failed!', status=status.HTTP_500_INTERNAL_SERVER_ERROR)
