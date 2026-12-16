@@ -241,6 +241,11 @@ fieldset.module > h2 {
 
 {% block nav-global %}{% endblock %}
 
+{% block extrahead %}{{ block.super }}
+{# The theme control here also sets the theme of the search pages. #}
+<script src="{% static 'admin/js/swirl-theme-link.js' %}"></script>
+{% endblock %}
+
 {% block userlinks %}
   <a href="/swirl/" title="Open the SWIRL search interface">Search UI &nearr;</a> /
   <a href="https://docs.swirl.today/" target="_blank" rel="noopener"
