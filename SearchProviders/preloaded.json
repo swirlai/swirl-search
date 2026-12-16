@@ -1441,8 +1441,8 @@
     },
     {
         "name": "Backstage Index - SWIRL",
-        "active": false,
-        "default": false,
+        "active": true,
+        "default": true,
         "authenticator": "",
         "connector": "TantivyIndex",
         "url": "",
