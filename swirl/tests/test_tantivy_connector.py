@@ -418,18 +418,7 @@ def test_the_preloaded_backstage_provider():
         preloaded = json.load(handle)
     matches = [row for row in preloaded if row["name"] == entry["name"]]
     assert len(matches) == 1
-    row = matches[0]
-
-    # The preloaded copy ships switched off. A general install has no
-    # Backstage index, so an active, default TantivyIndex provider would join
-    # every search for nothing; the Backstage image loads
-    # SearchProviders/backstage.json, which is the same row with active and
-    # default set. Everything else must match, or the two files have drifted.
-    assert row["active"] is False
-    assert row["default"] is False
-    ignored = {"active", "default"}
-    assert ({k: v for k, v in row.items() if k not in ignored}
-            == {k: v for k, v in entry.items() if k not in ignored})
+    assert matches[0] == entry
 
 
 # ---------------------------------------------------------------------------
