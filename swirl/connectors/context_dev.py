@@ -1,6 +1,7 @@
 """Context web search with query-relevant Highlights."""
 
 import json
+from datetime import datetime
 from http import HTTPStatus
 from urllib.parse import urlparse
 
@@ -73,12 +74,17 @@ class ContextDev(Requests):
                             description = ''
                         highlights = result.get('highlights')
                         passages = [text for text in highlights if isinstance(text, str)] if isinstance(highlights, list) else []
+                        published_at = result.get('published_at')
+                        try:
+                            published_at = datetime.fromisoformat(published_at).isoformat() if isinstance(published_at, str) else None
+                        except ValueError:
+                            published_at = None
                         title = result.get('title')
                         normalized.append({
                             'title': title if isinstance(title, str) and title.strip() else result['url'],
                             'url': result['url'],
                             'body': ' '.join(passages).strip() or description,
-                            'published_at': result.get('published_at') if isinstance(result.get('published_at'), str) else None,
+                            'published_at': published_at,
                         })
                     if results and not normalized:
                         raise ValueError
