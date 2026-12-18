@@ -1,0 +1,37 @@
+[
+    {
+        "name": "Web - NestDaddy",
+        "active": false,
+        "default": false,
+        "connector": "RequestsGet",
+        "url": "https://nestdaddy.com/api/v1/search",
+        "query_template": "{url}?q={query_string}&limit=10",
+        "post_query_template": "{}",
+        "http_request_headers": {},
+        "page_fetch_config_json": {
+            "cache": "false",
+            "headers": {
+                "User-Agent": "Swirlbot/1.0 (+http://swirlaiconnect.com)"
+            },
+            "timeout": 30
+        },
+        "query_processors": [
+            "AdaptiveQueryProcessor"
+        ],
+        "query_mappings": "NOT_CHAR=-",
+        "result_processors": [
+            "MappingResultProcessor",
+            "DateFinderResultProcessor",
+            "CosineRelevancyResultProcessor"
+        ],
+        "response_mappings": "FOUND=count,RETRIEVED=count,RESULTS=results",
+        "result_mappings": "title=title,url=url,body=snippet,date_published=published_date,author=domain,NO_PAYLOAD",
+        "results_per_query": 10,
+        "credentials": "X-Api-Key=<your-NestDaddy-API-key>",
+        "tags": [
+            "NestDaddy",
+            "Web",
+            "Public"
+        ]
+    }
+]
