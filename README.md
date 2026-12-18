@@ -14,7 +14,7 @@ Ask a question. SWIRL searches your apps live, ranks the results, and returns an
 [![GitHub Stars](https://img.shields.io/github/stars/swirlai/swirl-search?style=social)](https://github.com/swirlai/swirl-search/stargazers)
 [![Website](https://img.shields.io/badge/Website-swirlaiconnect.com-00215E?style=flat-square)](https://www.swirlaiconnect.com)
 
-[![SWIRL Galaxy UI: ask a question, get an answer with sources](https://github.com/swirlai/swirl-search/raw/main/docs/images/swirl5_galaxy_ui.png)](https://www.swirlaiconnect.com)
+[![SWIRL Galaxy UI: search across sources and get an AI Summary with its sources](https://github.com/swirlai/swirl-search/raw/main/docs/images/swirl5_galaxy_ui.png)](https://www.swirlaiconnect.com)
 
 [⚡ Quick Start](#-quick-start-docker-in-2-minutes) · [🧱 What you get](#-what-swirl-community-gives-you) · [🆚 Community vs Enterprise](#-community-vs-swirl-5-enterprise) · [🔌 Connectors](https://swirlaiconnect.com/connectors) · [🤝 Contribute](#-contributing)
 
@@ -60,7 +60,7 @@ Then open <http://localhost:8000/galaxy>, log in with `admin` / `password`, and 
 
 That password is public. To replace it, set `SWIRL_ADMIN_PASSWORD` before starting (`export SWIRL_ADMIN_PASSWORD='...'`); SWIRL logs a warning while the shipped one is still in use.
 
-[![SWIRL Galaxy UI: the search page, with recent searches and search activity](https://github.com/swirlai/swirl-search/raw/main/docs/images/swirl5_galaxy_home.png)](https://www.swirlaiconnect.com)
+[![SWIRL Galaxy UI: the search page](https://github.com/swirlai/swirl-search/raw/main/docs/images/swirl5_galaxy_home.png)](https://www.swirlaiconnect.com)
 
 > Note: the Docker version does not retain data or configuration when shut down. For a persistent install, see the [Quick Start Guide](https://docs.swirlaiconnect.com/quick-start). Watch the [60-second video tutorial](https://www.youtube.com/watch?v=Ypn4XvSJfcQ) to get going.
 
