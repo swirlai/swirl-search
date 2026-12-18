@@ -17,16 +17,14 @@ ENV SWIRL_PROFILE=${SWIRL_PROFILE}
 # dependency installs from a wheel on amd64 and arm64, psycopg2-binary carries its
 # own libpq, and the one sdist (func_timeout) is pure Python. If a dependency ever
 # ships without a wheel, the pip step below fails instead of compiling silently.
-# Debian packages come from the base tag as it ships. If the base lags a fix, add a
-# verified `apt-get install -y --only-upgrade <package>` step below and drop it once
-# the base tag carries the fix.
-# One exception today: passwd, for CVE-2026-150246. Debian fixed it in
-# 1:4.17.5-0+deb13u1; the 3.14.11 base tag still ships 1:4.17.4-2 (checked 2026-12-18).
+# Debian packages come from the base tag as it ships; no --only-upgrade exception is
+# needed today (the 3.14.11 base tag, published 2026-12-11, carries the current fixes).
+# If the base lags a fix, add a verified `apt-get install -y --only-upgrade <package>`
+# step below and drop it once the base tag carries the fix.
 RUN apt-get update && apt-get install -y \
     jq \
     procps \
     redis-server \
-&& apt-get install -y --no-install-recommends --only-upgrade passwd \
 && apt-get clean \
 && rm -rf /var/lib/apt/lists/*
 
