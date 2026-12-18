@@ -26,6 +26,7 @@ from django.db import models as django_models
 from swirl.models import Search, SearchProvider, Result
 from swirl.tasks import federate_task
 from swirl.processors import alloc_processor
+from swirl.processors.processor import PostResultProcessor
 from swirl.processors.transform_query_processor_utils import get_pre_query_processor_or_transform
 from swirl.utils import select_providers,get_url_details
 from swirl.performance_logger import SwirlQueryRequestLogger
@@ -65,16 +66,14 @@ def get_query_selected_provider_list(search):
     selected_provider_list = []
     if search.searchprovider_list:
         # add providers to list by id, name or tag
+        # The list may hold ids as numbers, ids as text, names and tags, in
+        # any mix, so everything is compared as text.
+        wanted = [str(p).lower() for p in search.searchprovider_list]
         for provider in providers:
-            provider_key = None
-            if isinstance(search.searchprovider_list[0], str):
-                provider_key = str(provider.id)
-            else:
-                provider_key = provider.id
-            if provider_key in search.searchprovider_list:
+            if str(provider.id) in wanted:
                 selected_provider_list.append(provider)
                 continue
-            if provider.name.lower() in [str(p).lower() for p in search.searchprovider_list]:
+            if provider.name.lower() in wanted:
                 if not provider in selected_provider_list:
                     selected_provider_list.append(provider)
                     continue
@@ -84,7 +83,7 @@ def get_query_selected_provider_list(search):
                         if not provider in selected_provider_list:
                             selected_provider_list.append(provider)
                             continue
-                    if tag.lower() in [p.lower() for p in search.searchprovider_list]:
+                    if tag.lower() in wanted:
                         if not provider in selected_provider_list:
                             selected_provider_list.append(provider)
                         # end if
@@ -98,6 +97,33 @@ def get_query_selected_provider_list(search):
 
     return selected_provider_list
 
+
+def federation_timeout(search):
+    """Seconds to wait for the federate tasks of this search.
+
+    settings.SWIRL_TIMEOUT unless the search carries a per-request override in
+    query_template_json['backstage']['timeout'], which swirl/views.py sets from
+    the ?backstage_timeout_ms query param the Backstage engine module sends.
+    The view has already clamped it.
+    """
+    default = getattr(settings, 'SWIRL_TIMEOUT', 10)
+    payload = getattr(search, 'query_template_json', None) or {}
+    if not isinstance(payload, dict):
+        return default
+    block = payload.get('backstage') or {}
+    if not isinstance(block, dict):
+        return default
+    override = block.get('timeout')
+    try:
+        override = int(override)
+    except (TypeError, ValueError):
+        return default
+    if override <= 0:
+        return default
+    logger.info(f"{module_name}_{search.id}: federation timeout overridden to {override}s by the Backstage query")
+    return override
+
+########################################
 
 def search(id, session=None, request=None):
 
@@ -210,7 +236,7 @@ def search(id, session=None, request=None):
         results = group(*tasks_list).delay()
         with allow_join_result():
             try:
-                results = results.get(interval=0.05, timeout=settings.SWIRL_TIMEOUT)
+                results = results.get(interval=0.05, timeout=federation_timeout(search))
             except CeleryTimeoutError as err:
                 logger.warning(f"Timeout:{err} — query results may still be returned")
             except Exception as err:
@@ -254,7 +280,7 @@ def search(id, session=None, request=None):
         for processor in processor_list:
             logger.debug(f"{module_name}: invoking processor: {processor}")
             try:
-                post_result_processor = alloc_processor(processor=processor)(search_id=search.id, request_id=swqrx_logger.request_id)
+                post_result_processor = alloc_processor(processor=processor, kind=PostResultProcessor)(search_id=search.id, request_id=swqrx_logger.request_id)
                 if post_result_processor.validate():
                     results_modified = post_result_processor.process()
                 else:
@@ -312,7 +338,7 @@ def run_processor_if_tag_in_request(tag, processor_name, request, search, swqrx_
         return
     try:
        if tag in request.GET.keys() and processor_name:
-            processor = alloc_processor(processor=processor_name)(search_id=search.id, request_id=swqrx_logger.request_id, should_get_results=True)
+            processor = alloc_processor(processor=processor_name, kind=PostResultProcessor)(search_id=search.id, request_id=swqrx_logger.request_id, should_get_results=True)
             if processor.validate():
                 return processor.process()
             return False

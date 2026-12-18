@@ -122,8 +122,8 @@ class MappingResultProcessor(ResultProcessor):
                         jxp_key = uc.get_key()
                         try:
                             jxp = parse(jxp_key)
-                            # search result for this
-                            matches = [uc.get_value(match.value) for match in jxp.find(result)]
+                            # search result for this; a source null counts as a missing field, not the text "None"
+                            matches = [uc.get_value(match.value) for match in jxp.find(result) if match.value is not None]
                         except JsonPathParserError as err:
                             self.error(f'JsonPathParser: {err} in jsonpath_ng.find: {jxp_key}')
                             return []
@@ -225,8 +225,8 @@ class MappingResultProcessor(ResultProcessor):
             # end if
 
             #############################################
-            # copy remaining fields, avoiding collisions
-            for key in result.keys():
+            # copy remaining fields, avoiding collisions; a null field is left out, as a missing one is
+            for key in [k for k in result.keys() if result[k] is not None]:
                 if key in swirl_result.keys():
                     if not swirl_result[key]:
                         swirl_result[key] = result[key]

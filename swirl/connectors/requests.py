@@ -37,12 +37,38 @@ from swirl.connectors.mappings import RESPONSE_MAPPING_KEYS
 from swirl.connectors.utils import bind_query_mappings
 
 from swirl.connectors.connector import Connector
+from django.conf import settings
+
+
+def request_timeout():
+    """Seconds an HTTP source has to connect and to send each part of its
+    answer (SWIRL_REQUEST_TIMEOUT), or None for no limit when that is 0."""
+    return getattr(settings, 'SWIRL_REQUEST_TIMEOUT', 60) or None
 from swirl.connectors.verify_ssl_common import VerifyCertsCommon
 
 import xmltodict
 
+from swirl.scope import remove_scope_qualifiers
+
 ########################################
 ########################################
+
+QUOTED_LITERAL_LANGUAGES = ('jql=', 'cql=')
+
+def escape_term_for_quoted_literal(template, term):
+    """
+    Jira (JQL) and Confluence (CQL) templates put the search term inside a
+    quoted literal, e.g. text~'{query_string}'. A quote in the term would end
+    that literal, and the rest of the term would be read as query syntax.
+    Both languages accept a backslash before a quote inside a literal, so the
+    term stays one literal. Other templates get the term unchanged.
+    """
+    if not any(language in template.lower() for language in QUOTED_LITERAL_LANGUAGES):
+        return term
+    for quote in ("'", '"'):
+        if f"{quote}{{query_string}}{quote}" in template:
+            return term.replace('\\', '\\\\').replace(quote, '\\' + quote)
+    return term
 
 class Requests(VerifyCertsCommon):
 
@@ -82,7 +108,11 @@ class Requests(VerifyCertsCommon):
             query_to_provider = bind_query_mappings(self.provider.query_template, self.provider.query_mappings, self.provider.url, self.provider.credentials)
         # this should leave one item, {query_string}
         if '{query_string}' in query_to_provider:
-            query_to_provider = query_to_provider.replace('{query_string}', urllib.parse.quote_plus(self.query_string_to_provider))
+            term, removed = remove_scope_qualifiers(self.provider, self.query_string_to_provider)
+            if removed:
+                self.warning(f"this source has a scope restriction; removed {' '.join(removed)} from the search term")
+            term = escape_term_for_quoted_literal(query_to_provider, term)
+            query_to_provider = query_to_provider.replace('{query_string}', urllib.parse.quote_plus(term))
 
         if self.search.sort.lower() == 'date':
             # insert before the last parameter, which is expected to be the user query
@@ -221,6 +251,9 @@ class Requests(VerifyCertsCommon):
                 return
             except requests.exceptions.InvalidURL as err:
                 self.error(f"requests.{self.get_method()} reports {err} from: {self.provider.connector} -> {page_query}")
+                return
+            except requests.exceptions.Timeout:
+                self.error(f"requests.{self.get_method()} got no answer within {request_timeout()} seconds from: {self.provider.connector} -> {page_query}")
                 return
             if response.status_code != HTTPStatus.OK:
                 self.error(f"request.{self.get_method()} returned: {response.status_code} {response.reason} from: {self.provider.name} for: {page_query}")

@@ -1,15 +1,30 @@
-FROM python:3.13.12-slim-trixie
+FROM python:3.14.11-slim-trixie
 
-# Update, upgrade and install packages in a single RUN to reduce layers
+# Build profile (TECH_DESIGN_swirl_for_backstage.md section 3.8).
+#   full      - the default image, unchanged: en_core_web_lg, every extra
+#   backstage - the SWIRL for Backstage image: one small spaCy model, Presidio
+#               pointed at that same model, Redis started inside the container
+#               by docker/backstage/entrypoint.sh
+# Build with: docker build --build-arg SWIRL_PROFILE=backstage .
+ARG SWIRL_PROFILE=full
+ENV SWIRL_PROFILE=${SWIRL_PROFILE}
+
+# Runtime packages only, in a single RUN to reduce layers:
+#   jq           - docker-compose.yaml writes the Galaxy config with it
+#   procps       - swirl.py checks service PIDs with `ps`
+#   redis-server - the backstage profile runs Redis inside the container
+# No compiler toolchain (build-essential, python3-dev, libpq-dev): every compiled
+# dependency installs from a wheel on amd64 and arm64, psycopg2-binary carries its
+# own libpq, and the one sdist (func_timeout) is pure Python. If a dependency ever
+# ships without a wheel, the pip step below fails instead of compiling silently.
+# Debian packages come from the base tag as it ships; no --only-upgrade exception is
+# needed today (the 3.14.11 base tag, published 2026-12-11, carries the current fixes).
+# If the base lags a fix, add a verified `apt-get install -y --only-upgrade <package>`
+# step below and drop it once the base tag carries the fix.
 RUN apt-get update && apt-get install -y \
-    apt-file \
-    build-essential \
     jq \
-    libpq-dev \
     procps \
-    python3-dev \
     redis-server \
-&& apt-file update \
 && apt-get clean \
 && rm -rf /var/lib/apt/lists/*
 
@@ -39,12 +54,43 @@ RUN pip install --no-cache-dir --upgrade pip setuptools wheel && \
     pip install --no-cache-dir -r requirements.txt && \
     pip install --no-cache-dir --upgrade grpcio
 
-# Swirl install requirements
-RUN python -m spacy download en_core_web_lg && \
-     ./download-nltk-resources.sh
+# Swirl install requirements.
+#
+# The backstage profile installs en_core_web_sm instead of en_core_web_lg and
+# repoints Presidio's default NLP configuration at it, because
+# swirl/processors/remove_pii.py builds an AnalyzerEngine at import time and
+# Presidio's stock conf names en_core_web_lg, which would then be missing.
+# SWIRL_SPACY_MODEL_EN makes swirl/spacy.py use the same model.
+RUN if [ "$SWIRL_PROFILE" = "backstage" ]; then \
+      python -m spacy download en_core_web_sm && \
+      PRESIDIO_CONF="$(python -c 'import os, presidio_analyzer; print(os.path.dirname(presidio_analyzer.__file__))')/conf/default.yaml" && \
+      sed -i 's/en_core_web_lg/en_core_web_sm/' "$PRESIDIO_CONF" && \
+      echo "backstage profile: spaCy en_core_web_sm, Presidio repointed in $PRESIDIO_CONF"; \
+    else \
+      python -m spacy download en_core_web_lg; \
+    fi && \
+    ./download-nltk-resources.sh
+
+# The backstage profile ships its own environment defaults and runs Redis,
+# Django and Celery in one container against a /data volume.
+RUN if [ "$SWIRL_PROFILE" = "backstage" ]; then \
+      cp /app/.env.backstage.dist /app/.env && \
+      chmod +x /app/docker/backstage/entrypoint.sh; \
+    fi
 
 # Install the Galaxy UI
 COPY --from=swirlai/spyglass:latest /usr/src/spyglass/ui/dist/spyglass/browser/. /app/swirl/static/galaxy
 COPY --from=swirlai/spyglass:latest /usr/src/spyglass/ui/config-swirl-demo.db.json /app/
 
 EXPOSE 8000
+
+# The health endpoint is AllowAny and returns 503 until Redis, the Celery
+# worker and the Tantivy reader are all up (TECH_DESIGN section 3.7).
+# docker/healthcheck.py asks /swirl/sapi/health/backstage/ under a host name
+# the deployment allows.
+HEALTHCHECK --interval=5s --timeout=5s --start-period=10s --retries=18 \
+    CMD python /app/docker/healthcheck.py
+
+# The default image is always started with an explicit command (see
+# docker-compose.yaml), which overrides this. The backstage image relies on it.
+CMD ["/app/docker/backstage/entrypoint.sh"]

@@ -20,12 +20,17 @@ jobs:
     unit-tests:
       runs-on: ubuntu-latest
       steps:
+        # The ubuntu-26.04 runner image mounts /tmp as a quota'd RAM tmpfs (actions/runner-images#14777);
+        # pip unpacking the torch/CUDA wheels there can hit the quota with "Disk quota exceeded". RUNNER_TEMP
+        # is on disk on every image, so keep temp files there. Harmless on ubuntu-24.04. DS-5745.
+        - name: Keep temp files on disk, not the tmpfs /tmp
+          run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
         - name: Checkout the Code
-          uses: actions/checkout@v5
+          uses: actions/checkout@v7
         - name: Set Up Python
-          uses: actions/setup-python@v6
+          uses: actions/setup-python@v7
           with:
-            python-version: '3.13.12'
+            python-version: '3.14.11'
             cache: 'pip'
         - name: Install Swirl
           run: ./install.sh
@@ -49,14 +54,19 @@ jobs:
           ports:
             - 6379:6379
       steps:
+        # The ubuntu-26.04 runner image mounts /tmp as a quota'd RAM tmpfs (actions/runner-images#14777);
+        # pip unpacking the torch/CUDA wheels there can hit the quota with "Disk quota exceeded". RUNNER_TEMP
+        # is on disk on every image, so keep temp files there. Harmless on ubuntu-24.04. DS-5745.
+        - name: Keep temp files on disk, not the tmpfs /tmp
+          run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
         - name: Checkout the Code
-          uses: actions/checkout@v5
+          uses: actions/checkout@v7
         - name: Pull the Latest (for just this branch)
           run: git pull origin ${{ github.ref_name }}
         - name: Set Up Python
-          uses: actions/setup-python@v6
+          uses: actions/setup-python@v7
           with:
-            python-version: '3.13.12'
+            python-version: '3.14.11'
             cache: 'pip'
         - name: Install Swirl (with a timeout)
           run: ./install.sh
@@ -79,7 +89,7 @@ jobs:
           run: cp db.sqlite3 db.sqlite3.dist
         - name: Create a Pull Request
           id: createpr
-          uses: peter-evans/create-pull-request@v7
+          uses: peter-evans/create-pull-request@v8
           with:
             add-paths: db.sqlite3.dist
             branch: db_dist/autoupdate
@@ -115,19 +125,24 @@ jobs:
           ports:
             - 6379:6379
       steps:
+        # The ubuntu-26.04 runner image mounts /tmp as a quota'd RAM tmpfs (actions/runner-images#14777);
+        # pip unpacking the torch/CUDA wheels there can hit the quota with "Disk quota exceeded". RUNNER_TEMP
+        # is on disk on every image, so keep temp files there. Harmless on ubuntu-24.04. DS-5745.
+        - name: Keep temp files on disk, not the tmpfs /tmp
+          run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
         - name: Checkout the Code
-          uses: actions/checkout@v5
+          uses: actions/checkout@v7
         - name: Pull the Latest (for just this branch)
           run: git pull origin ${{ github.ref_name }}
         - name: Login to Docker Hub
-          uses: docker/login-action@v3
+          uses: docker/login-action@v4
           with:
             username: ${{ secrets.SBS_DOCKER_USER }}
             password: ${{ secrets.SBS_DOCKER_PAT }}
         - name: Set Up Python
-          uses: actions/setup-python@v6
+          uses: actions/setup-python@v7
           with:
-            python-version: '3.13.12'
+            python-version: '3.14.11'
             cache: 'pip'
         - name: Install Swirl
           run: ./install.sh
@@ -138,6 +153,29 @@ jobs:
           env:
             MSAL_CB_PORT: 8000
             MSAL_HOST: localhost
+        # The backstage_* scenarios sign ES256 plugin tokens that SWIRL
+        # verifies against this JWK set. Minted by the QA image's own
+        # BackstageTokenFactory so the key format has a single definition.
+        # Must precede "Start Swirl": settings.py reads the URL at startup.
+        - name: Mint the Backstage JWKS key pair
+          run: |
+            mkdir -p "${{ github.workspace }}/backstage-jwks"
+            docker run --rm \
+              -v "${{ github.workspace }}/backstage-jwks:/jwks" \
+              -e QA_BACKSTAGE_JWKS_DIR=/jwks \
+              swirlai/swirl-search-qa:automated-tests-master \
+              python -c "from support.backstage_auth import token_factory; print('kid:', token_factory().load()[1])"
+            ls -l "${{ github.workspace }}/backstage-jwks"
+        - name: Serve the Backstage JWKS
+          run: |
+            cd "${{ github.workspace }}/backstage-jwks"
+            nohup python -m http.server 8899 --bind 127.0.0.1 \
+              > "${{ github.workspace }}/jwks-server.log" 2>&1 &
+            for i in $(seq 1 20); do
+              curl -sf http://127.0.0.1:8899/jwks.json > /dev/null && break
+              sleep 0.5
+            done
+            curl -sf http://127.0.0.1:8899/jwks.json
         - name: Start Swirl
           run: |
             echo "OPENAI_API_KEY='${{ secrets.QA_OPENAI_KEY }}'" >> .env
@@ -148,39 +186,25 @@ jobs:
             SWIRL_RAG_MODEL: gpt-4.1
             SWIRL_REWRITE_MODEL: gpt-4.1
             SWIRL_QUERY_MODEL: gpt-4.1
-        - name: PATCH the Web PSE Config
+            # Audience must match QA_BACKSTAGE_AUDIENCE in the suite.
+            SWIRL_BACKSTAGE_JWKS_URL: http://127.0.0.1:8899/jwks.json
+            SWIRL_BACKSTAGE_AUDIENCE: search
+        # The Google Programmable Search providers left the shipped set (Google ends
+        # the Custom Search JSON API on 2027-01-01), and with them the steps that
+        # gave them a key here. The Wikipedia provider needs no key; it ships
+        # inactive, so switch it on for the QA suite's web searches.
+        - name: Activate the Wikipedia web source
           env:
-            JSON: ${{ secrets.QA_PSE_WEB }}
-            API_ENDPOINT: http://localhost:8000/swirl/searchproviders/1/
+            API_BASE: http://localhost:8000/swirl/searchproviders/
             PASSWORD: ${{ secrets.QA_ADMIN_PW }}
           run: |
             sleep 15
-            curl -X PATCH "$API_ENDPOINT" \
+            ID=$(curl -sS -u admin:"$PASSWORD" "$API_BASE" | python3 -c "import json,sys; print(next(p['id'] for p in json.load(sys.stdin) if p['name'] == 'Web - Wikipedia (wikipedia.org)'))")
+            curl -X PATCH "$API_BASE$ID/" \
               -u admin:"$PASSWORD" \
               -H "Content-Type: application/json" \
-              -d "$JSON"
-        # DS-5598: LinkedIn was removed from SearchProviders/preloaded.json
-        # (it was a Google PSE flavour pointing at linkedin.com that the team
-        # is not maintaining). The previous "PATCH the LinkedIn PSE Config"
-        # step targeted provider ID 3, which after the removal is no longer
-        # LinkedIn — it's "Docs - SWIRL". Removing this step
-        # avoids overwriting the Documentation provider's config with the
-        # stale LinkedIn PSE secret.
-        #
-        # The SWIRL Docs PSE config moved from provider ID 4 -> ID 3 because
-        # LinkedIn no longer occupies a slot above it; the API_ENDPOINT
-        # below is updated to match. This mirrors the equivalent edit on
-        # qa-suite.yml in PR #1850.
-        - name: PATCH the SWIRL Docs PSE Config
-          env:
-            JSON: ${{ secrets.QA_PSE_DOCS }}
-            API_ENDPOINT: http://localhost:8000/swirl/searchproviders/3/
-            PASSWORD: ${{ secrets.QA_ADMIN_PW }}
-          run: |
-            curl -X PATCH "$API_ENDPOINT" \
-              -u admin:"$PASSWORD" \
-              -H "Content-Type: application/json" \
-              -d "$JSON"
+              -d '{"active": true}' \
+              -sS -o /dev/null -w 'HTTP %{http_code}\n'
         - name: Decode BigQuery token and create JSON file
           run: |
             echo "$BIGQUERY_TOKEN_BASE64" | base64 --decode > "${{ github.workspace }}/token.json"
@@ -201,6 +225,9 @@ jobs:
             echo "QA_GITHUB_TOKEN=${{ secrets.QA_GITHUB_TOKEN }}" >> .env.qa
             echo "BIGQUERY_TOKEN_PATH=${{ github.workspace }}/token.json" >> .env.qa
             echo "QA_TRELLO_KEYS=${{ secrets.QA_TRELLO_KEYS }}" >> .env.qa
+            # The suite signs with the private key behind the JWKS URL above.
+            echo "QA_BACKSTAGE_JWKS_DIR=/backstage-jwks" >> .env.qa
+            echo "QA_BACKSTAGE_AUDIENCE=search" >> .env.qa
             echo "========"
             cat .env.qa
             echo "========"
@@ -211,6 +238,7 @@ jobs:
             docker run --net=host --env-file .env.qa \
               -v "${{ github.workspace }}/SearchProviders:/swirl/SearchProviders:ro" \
               -v "${{ github.workspace }}/AIProviders:/swirl/AIProviders:ro" \
+              -v "${{ github.workspace }}/backstage-jwks:/backstage-jwks:ro" \
               -e SWIRL_PRELOADED_DIR=/swirl \
               -t swirlai/swirl-search-qa:automated-tests-master \
               sh -c "behave --tags=qa_suite,community"
@@ -291,13 +319,13 @@ jobs:
             df -h
 
         - name: Checkout the Code
-          uses: actions/checkout@v5
+          uses: actions/checkout@v7
 
         - name: Pull the Latest (for just this branch)
           run: git pull origin ${{ github.ref_name }}
 
         - name: Login to Docker Hub
-          uses: docker/login-action@v3
+          uses: docker/login-action@v4
           with:
             username: ${{ secrets.SBS_DOCKER_USER }}
             password: ${{ secrets.SBS_DOCKER_PAT }}
@@ -308,9 +336,15 @@ jobs:
             TAG_NAME=$([ "$BRANCH_NAME" = "main" ] && echo "latest" || echo "$BRANCH_NAME")
             echo "Building tag: swirlai/swirl-search:$TAG_NAME"
             docker buildx use devBuilder || docker buildx create --name devBuilder --use
+            # --sbom=true + --provenance=mode=max attach an SBOM (SPDX) and a
+            # max-detail SLSA provenance attestation to every published image,
+            # the same as docker-image.yml. Docker Scout reads the SBOM from
+            # the image instead of having to index the image itself.
             docker buildx build \
               -t swirlai/swirl-search:$TAG_NAME \
               --platform linux/amd64,linux/arm64 \
+              --sbom=true \
+              --provenance=mode=max \
               --push .
 
         - name: Update the Docker Repo Description
@@ -324,7 +358,7 @@ jobs:
 
         - name: Upload Log Files
           if: always()
-          uses: actions/upload-artifact@v4
+          uses: actions/upload-artifact@v7
           with:
             name: log-files
             path: |

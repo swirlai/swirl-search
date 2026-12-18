@@ -10,12 +10,14 @@ from django import forms
 from django.contrib import admin, messages
 from django.contrib.admin.widgets import FilteredSelectMultiple
 from django.contrib.auth import get_user_model
-from django.core.exceptions import FieldError, ValidationError
+from django.core.exceptions import FieldError, PermissionDenied, ValidationError
 from django.shortcuts import redirect, render
 from django.urls import path, reverse
 from django.utils.html import format_html
 
-from .models import AIProvider, SearchProvider, Search, Result, QueryTransform, OauthToken
+from .models import (AIProvider, SearchProvider, Search, Result, QueryTransform,
+                     OauthToken, SearchIndexGeneration)
+from .scope import check_scope
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +55,9 @@ class SecretFieldsMixin:
     On edit/PATCH, leaving the field blank preserves the existing secret.
     """
     secret_fields: tuple = ()
+    # Fields an editor works with as stored (JSON, for instance) but which an
+    # account that may only view the object does not need to read.
+    view_only_hidden_fields: tuple = ()
 
     def get_form(self, request, obj=None, **kwargs):
         form = super().get_form(request, obj, **kwargs)
@@ -64,6 +69,10 @@ class SecretFieldsMixin:
                 continue
             field = form.base_fields[fname]
             field.widget = forms.PasswordInput(render_value=False)
+            # A model field with a callable default gets a hidden "initial"
+            # input holding the stored value, which would put the secret in
+            # the page next to the masked input.
+            field.show_hidden_initial = False
             has_value = obj and getattr(obj, fname, None)
             if has_value or is_saveasnew:
                 field.required = False
@@ -71,6 +80,32 @@ class SecretFieldsMixin:
             else:
                 field.help_text = 'Required for a new provider.'
         return form
+
+    def get_fieldsets(self, request, obj=None):
+        """Leave the secret fields off the page for an account that may view
+        but not change the object. Django shows such an account every field
+        as stored text, which the password widget above does not cover."""
+        fieldsets = super().get_fieldsets(request, obj)
+        if obj is None or self.has_change_permission(request, obj):
+            return fieldsets
+
+        hidden = tuple(self.secret_fields) + tuple(self.view_only_hidden_fields)
+
+        def without_secrets(fields):
+            kept = []
+            for entry in fields:
+                if isinstance(entry, (list, tuple)):
+                    inner = without_secrets(entry)
+                    if inner:
+                        kept.append(type(entry)(inner))
+                elif entry not in hidden:
+                    kept.append(entry)
+            return kept
+
+        return [
+            (name, {**options, 'fields': tuple(without_secrets(options.get('fields', ())))})
+            for name, options in fieldsets
+        ]
 
     def save_model(self, request, obj, form, change):
         for fname in self.secret_fields:
@@ -226,8 +261,33 @@ admin.site.site_url = '/swirl/'
 
 ##################################################
 
+class SearchProviderAdminForm(forms.ModelForm):
+    """Surfaces the scope rule (swirl/scope.py) as a field error in the admin."""
+
+    class Meta:
+        model = SearchProvider
+        fields = '__all__'
+
+    def clean(self):
+        cleaned = super().clean()
+        provider = self.instance
+        # Judge the provider the operator is about to save, not the stored row.
+        provider.active = cleaned.get('active', provider.active)
+        provider.query_template = cleaned.get('query_template', provider.query_template)
+        provider.query_template_json = cleaned.get(
+            'query_template_json', provider.query_template_json)
+        provider.tags = cleaned.get('tags', provider.tags)
+        provider.config = cleaned.get('config', provider.config)
+        error = check_scope(provider)
+        if error:
+            raise forms.ValidationError({'query_template': error})
+        return cleaned
+
+
 @admin.register(SearchProvider)
-class SearchProviderAdmin(JsonAddMixin, admin.ModelAdmin):
+class SearchProviderAdmin(JsonAddMixin, SecretFieldsMixin, admin.ModelAdmin):
+    form = SearchProviderAdminForm
+    view_only_hidden_fields = ('credentials', 'http_request_headers', 'page_fetch_config_json')
     change_list_template = 'admin/swirl/searchprovider/change_list.html'
     save_as = True
     save_on_top = True
@@ -260,7 +320,58 @@ class SearchProviderAdmin(JsonAddMixin, admin.ModelAdmin):
         ('Auth', {
             'fields': ['authenticator']
         }),
+        ('Configuration', {
+            'fields': ['config'],
+            'description': (
+                'SWIRL keys live under "swirl". Set '
+                '{"swirl": {"scope_unrestricted": true}} to activate a source '
+                'that has a scope rule without a scope restriction; results are '
+                'then labelled shared_visibility "unrestricted".'
+            ),
+        }),
     ]
+
+##################################################
+# API tokens. The stock pages show every user's token in full (the list, and
+# the title of each token's own page), which lets an account that may only
+# view tokens act as any user. Only a superuser gets the full key or works
+# with a single token here; other staff who may view tokens get the list,
+# with enough of each key to tell tokens apart.
+
+from rest_framework.authtoken.admin import TokenAdmin as StockTokenAdmin  # registers the stock page
+from rest_framework.authtoken.models import TokenProxy
+
+admin.site.unregister(TokenProxy)
+
+
+@admin.register(TokenProxy)
+class TokenAdmin(StockTokenAdmin):
+
+    @admin.display(description='Key', ordering='key')
+    def masked_key(self, obj):
+        return '{}{}'.format('\u2022' * 8, obj.key[-4:])
+
+    def get_list_display(self, request):
+        if request.user.is_superuser:
+            return ('key', 'user', 'created')
+        return ('masked_key', 'user', 'created')
+
+    def get_list_display_links(self, request, list_display):
+        return list_display[:1] if request.user.is_superuser else None
+
+    def has_view_permission(self, request, obj=None):
+        if obj is not None and not request.user.is_superuser:
+            return False
+        return super().has_view_permission(request, obj)
+
+    def has_add_permission(self, request):
+        return request.user.is_superuser
+
+    def has_change_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    def has_delete_permission(self, request, obj=None):
+        return request.user.is_superuser
 
 ##################################################
 
@@ -304,6 +415,122 @@ class ResultAdmin(admin.ModelAdmin):
         'messages', 'status', 'retrieved', 'found', 'time',
         'json_results', 'tags',
     ]
+
+##################################################
+
+@admin.register(SearchIndexGeneration)
+class SearchIndexGenerationAdmin(admin.ModelAdmin):
+    """
+    Read-only view of the Backstage Tantivy index generations
+    (TECH_DESIGN_swirl_for_backstage.md section 7).
+
+    Nothing here is editable: the filesystem under SWIRL_TANTIVY_DATA_DIR is
+    the source of truth and these rows are bookkeeping. "Abort" releases an
+    open generation whose ingest run died, lock file included. "Clear the
+    stale OPEN lock" is the escape hatch for a type wedged behind a lock file
+    with no row of its own, which is how a half-done begin used to leave things.
+    """
+    list_display = ['id', 'type', 'generation', 'state', 'doc_count',
+                    'size', 'started_at', 'finalized_at', 'started_by']
+    list_filter = ['type', 'state']
+    search_fields = ['type', 'generation']
+    ordering = ['-started_at']
+    date_hierarchy = 'started_at'
+    actions = ['abort_open_generations', 'clear_stale_open_locks']
+    readonly_fields = [
+        'id', 'type', 'generation', 'state', 'doc_count', 'bytes',
+        'started_at', 'finalized_at', 'started_by',
+    ]
+
+    @admin.display(description='Size', ordering='bytes')
+    def size(self, obj):
+        total = float(obj.bytes or 0)
+        if total < 1024:
+            return '{:.0f} B'.format(total)
+        for unit in ('KB', 'MB', 'GB'):
+            total = total / 1024.0
+            if total < 1024 or unit == 'GB':
+                return '{:.1f} {}'.format(total, unit)
+        return '{:.1f} GB'.format(total)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_ingest_permission(self, request):
+        """The actions below end or unblock an ingest run, so they need the
+        permission the index API asks of the caller that runs one."""
+        from swirl.views_index import INGEST_PERMISSION
+        return request.user.has_perm(INGEST_PERMISSION)
+
+    @admin.action(description='Abort the selected open generations', permissions=['ingest'])
+    def abort_open_generations(self, request, queryset):
+        """Drop the generation and release its OPEN lock.
+
+        The lock file is removed even when the generation directory has already
+        gone, which is the case that used to leave a type answering 409 to
+        every begin with nothing on disk to explain it.
+        """
+        from django.utils import timezone
+
+        from swirl.tantivy_index import generations as gen_module
+        from swirl.tantivy_index.manager import default_manager
+
+        aborted = 0
+        for row in queryset.filter(state=SearchIndexGeneration.STATE_OPEN):
+            try:
+                default_manager.abort(row.type, row.generation)
+            except gen_module.GenerationNotFound:
+                # No directory left, but the lock may still name it.
+                default_manager.rollback_begin(row.type, row.generation)
+            except gen_module.TantivyIndexError as err:
+                self.message_user(
+                    request, '{}: {}'.format(row, err), level=messages.WARNING)
+                continue
+            # abort() only clears the lock when it names this generation; make
+            # sure nothing is left holding the type either way.
+            default_manager.rollback_begin(row.type, row.generation)
+            row.state = SearchIndexGeneration.STATE_ABORTED
+            row.finalized_at = timezone.now()
+            row.save(update_fields=['state', 'finalized_at'])
+            aborted += 1
+        if aborted:
+            self.message_user(
+                request, 'Aborted {} generation(s).'.format(aborted),
+                level=messages.SUCCESS)
+
+    @admin.action(description='Clear the stale OPEN lock for the selected types', permissions=['ingest'])
+    def clear_stale_open_locks(self, request, queryset):
+        """Release an abandoned OPEN lock without waiting for the TTL.
+
+        A type whose ingest run died holds its lock until
+        SWIRL_TANTIVY_BEGIN_TTL expires, and every begin in the meantime gets a
+        409. This releases it now. A lock that is still inside its TTL is left
+        alone, so this cannot cut a running ingest off at the knees.
+        """
+        from swirl.tantivy_index.manager import default_manager
+
+        cleared = []
+        skipped = []
+        for type_name in sorted({row.type for row in queryset}):
+            if default_manager.clear_stale_open(type_name):
+                cleared.append(type_name)
+            else:
+                skipped.append(type_name)
+        if cleared:
+            self.message_user(
+                request,
+                'Cleared the OPEN lock for: {}.'.format(', '.join(cleared)),
+                level=messages.SUCCESS)
+        if skipped:
+            self.message_user(
+                request,
+                'No stale lock to clear for: {}. A lock inside its TTL belongs '
+                'to a running ingest; use Abort to end it.'.format(
+                    ', '.join(skipped)),
+                level=messages.INFO)
 
 ##################################################
 
@@ -432,8 +659,12 @@ def _horizontal_bar_svg(rows, *, width=720, row_height=24, label_pad=200,
 def _admin_activity_view(request):
     """
     Admin page: searches-by-day, top providers, futile queries.
-    Protected by admin.site.admin_view() at registration time.
+    Protected by admin.site.admin_view() at registration time. The page lists
+    users' queries, so it also needs the permission to view searches.
     """
+    if not request.user.has_perm('swirl.view_search'):
+        raise PermissionDenied
+
     from datetime import timedelta
     from django.utils import timezone
     from swirl.admin_analytics import searches_by_day, top_providers, futile_searches

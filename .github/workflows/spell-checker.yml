@@ -1,6 +1,6 @@
 name: Check Spelling
 
-# Trigger to only run this workflow automatically on docs/ directory changes
+# Only allow manual run of this workflow from the Actions tab
 on:
   pull_request:
     # Run for all PRs to develop or main - means PR cannot merge until unit tests pass
@@ -13,7 +13,6 @@ on:
       - 'integrations/**'
       - 'swirl-infra/**'
       - 'db.sqlite3.dist'
-  # Allows manual run of this workflow from the Actions tab (on any branch)
   workflow_dispatch:
 
 permissions:
@@ -27,7 +26,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@v7
 
     - name: Check Spelling
       uses: crate-ci/typos@master  # From here:  https://github.com/crate-ci/typos

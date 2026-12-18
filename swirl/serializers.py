@@ -7,6 +7,32 @@ from django.contrib.auth.models import Group, User
 from rest_framework import serializers
 
 from swirl.models import AIProvider, QueryTransform, Result, Search, SearchProvider
+from swirl.scope import check_scope
+
+
+def _validate_provider_scope(serializer, attrs):
+    """Run the scope rule over the provider this payload would produce.
+
+    Builds an unsaved SearchProvider from the incoming attributes merged over
+    the existing instance (so a PATCH that only flips `active` is judged
+    against the stored query_template), then calls the single rule in
+    swirl/scope.py.
+    """
+    instance = serializer.instance
+    provider = SearchProvider(
+        name=attrs.get('name', getattr(instance, 'name', '')),
+        active=attrs.get('active', getattr(instance, 'active', False)),
+        query_template=attrs.get(
+            'query_template', getattr(instance, 'query_template', '')),
+        query_template_json=attrs.get(
+            'query_template_json', getattr(instance, 'query_template_json', None)),
+        tags=attrs.get('tags', getattr(instance, 'tags', [])),
+        config=attrs.get('config', getattr(instance, 'config', {})),
+    )
+    error = check_scope(provider)
+    if error:
+        raise serializers.ValidationError({'query_template': error})
+    return attrs
 
 
 class UserSerializer(serializers.HyperlinkedModelSerializer):
@@ -53,7 +79,11 @@ class SearchProviderSerializer(serializers.ModelSerializer):
             "credentials",
             "eval_credentials",
             "tags",
+            "config",
         ]
+
+    def validate(self, attrs):
+        return _validate_provider_scope(self, super().validate(attrs))
 
 
 class SearchProviderNoCredentialsSerializer(serializers.ModelSerializer):
@@ -85,7 +115,51 @@ class SearchProviderNoCredentialsSerializer(serializers.ModelSerializer):
             "result_mappings",
             "results_per_query",
             "tags",
+            "config",
         ]
+
+    def validate(self, attrs):
+        return _validate_provider_scope(self, super().validate(attrs))
+
+
+class SearchProviderSharedSerializer(serializers.ModelSerializer):
+    """
+    What a user sees of a shared provider that belongs to someone else: enough
+    to choose it for a search. Left out, as well as the credentials, are the
+    fields that carry what the connector uses to sign in: the request headers,
+    the page-fetch settings (which hold request headers), and the url, which
+    for database connectors is the connection string.
+    """
+    owner = serializers.ReadOnlyField(source="owner.username")
+
+    class Meta:
+        model = SearchProvider
+        fields = [
+            "id",
+            "name",
+            "owner",
+            "shared",
+            "date_created",
+            "date_updated",
+            "active",
+            "default",
+            "authenticator",
+            "connector",
+            "query_template",
+            "query_template_json",
+            "post_query_template",
+            "query_processors",
+            "query_mappings",
+            "result_processors",
+            "response_mappings",
+            "result_mappings",
+            "results_per_query",
+            "tags",
+            "config",
+        ]
+
+    def validate(self, attrs):
+        return _validate_provider_scope(self, super().validate(attrs))
 
 
 class SearchSerializer(serializers.ModelSerializer):
@@ -231,4 +305,20 @@ class AIProviderNoCredentialsSerializer(serializers.ModelSerializer):
         fields = [
             "id", "name", "owner", "shared", "date_created", "date_updated",
             "active", "model", "config", "tags", "defaults", "prompt_overrides",
+        ]
+
+
+class AIProviderSharedSerializer(serializers.ModelSerializer):
+    """
+    What a user sees of a shared AI provider that belongs to someone else:
+    enough to choose it. Left out, as well as the api_key, is config, which
+    can carry request headers and other values the provider signs in with.
+    """
+    owner = serializers.ReadOnlyField(source="owner.username")
+
+    class Meta:
+        model = AIProvider
+        fields = [
+            "id", "name", "owner", "shared", "date_created", "date_updated",
+            "active", "model", "tags", "defaults", "prompt_overrides",
         ]
