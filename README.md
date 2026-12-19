@@ -140,6 +140,8 @@ That password is public. To replace it, change it in the admin, or set `SWIRL_AD
 
 Add credentials to the preloaded SearchProvider fixtures at `/swirl/searchproviders/` or via the Django admin at `/admin/swirl/searchprovider/`. Each provider maps a connector type to a URL, credentials, and query/result mappings.
 
+For Context web search, load `SearchProviders/untested/context_dev.json` with `python swirl_load.py SearchProviders/untested/context_dev.json -u <admin> -p <password>`. Set its credentials to `bearer=<your-Context-API-key>` in the admin and activate the provider. It stays inactive and is not a default source until configured. Searches request query-relevant Highlights for result bodies, falling back to the result description when Highlights are absent. Context account credits apply, including the additional Highlights usage. Queries support up to 500 characters; responses larger than 4 MiB are rejected.
+
 ## Microsoft 365
 
 Swirl supports OAuth2 search across M365 Outlook, OneDrive, SharePoint, and Teams. Setup requires approval from an M365 administrator. See the [M365 Guide](https://docs.swirlaiconnect.com/m365-guide) for full instructions.
