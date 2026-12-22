@@ -46,5 +46,10 @@ class ResultMapConverter():
     def get_value(self, v):
         """
         Return the value, either as is, or converted if directed (Bitcoin or URL encoding).
+        A list or dict with no directive is returned as it is, so the mapper can join a list
+        into a text field, keep hit highlights as a list, and put it in the payload unchanged.
+        Other values are returned as strings.
         """
+        if isinstance(v, (list, dict)) and not self.__found_directive:
+            return v
         return self.__optional_convert_value(str(v))
