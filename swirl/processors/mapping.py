@@ -39,6 +39,8 @@ class MappingResultProcessor(ResultProcessor):
         if swirl_key not in ('title_hit_highlights','body_hit_highlights'):
             return
         for teaser_text in text:
+            if not isinstance(teaser_text, str):
+                continue
             hits = extract_text_from_tags(teaser_text, 'em')
             for hit in hits:
                 lBuf.append(str(hit).lower())
@@ -194,7 +196,7 @@ class MappingResultProcessor(ResultProcessor):
                                                         swirl_result[swirl_key] = str(datetime.fromtimestamp(result_dict[source_key]))
                                                 # end if
                                             if type(swirl_result[swirl_key]) == str and type(result_dict[source_key]) == list:
-                                                swirl_result[swirl_key] = ' '.join(result_dict[source_key])
+                                                swirl_result[swirl_key] = ' '.join(str(item) for item in result_dict[source_key])
                                             # different type, so payload it
                                             if use_payload:
                                                 payload[swirl_key] = result_dict[source_key]
