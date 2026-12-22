@@ -1,0 +1,82 @@
+[
+    {
+        "name": "Web - TinyFish Search",
+        "active": false,
+        "default": false,
+        "connector": "RequestsGet",
+        "url": "https://api.search.tinyfish.ai/",
+        "query_template": "{url}?query={query_string}",
+        "post_query_template": "{}",
+        "http_request_headers": {
+            "Accept": "application/json",
+            "X-TF-Client-Name": "swirl"
+        },
+        "page_fetch_config_json": {
+            "cache": "false",
+            "headers": {
+                "User-Agent": "Swirlbot/1.0 (+http://swirlaiconnect.com)"
+            },
+            "timeout": 30
+        },
+        "query_processors": [
+            "AdaptiveQueryProcessor"
+        ],
+        "query_mappings": "",
+        "result_grouping_field": "",
+        "result_processors": [
+            "MappingResultProcessor",
+            "DateFinderResultProcessor",
+            "CosineRelevancyResultProcessor"
+        ],
+        "response_mappings": "FOUND=total_results,RESULTS=results",
+        "result_mappings": "title=title,url=url,body=snippet,date_published=date,author=publisher,site_name,NO_PAYLOAD",
+        "results_per_query": 10,
+        "credentials": "X-Api-Key=<your-TinyFish-API-key>",
+        "eval_credentials": "",
+        "tags": [
+            "TinyFish",
+            "Web",
+            "Search"
+        ]
+    },
+    {
+        "name": "News - TinyFish Search",
+        "active": false,
+        "default": false,
+        "connector": "RequestsGet",
+        "url": "https://api.search.tinyfish.ai/",
+        "query_template": "{url}?query={query_string}&domain_type=news",
+        "post_query_template": "{}",
+        "http_request_headers": {
+            "Accept": "application/json",
+            "X-TF-Client-Name": "swirl"
+        },
+        "page_fetch_config_json": {
+            "cache": "false",
+            "headers": {
+                "User-Agent": "Swirlbot/1.0 (+http://swirlaiconnect.com)"
+            },
+            "timeout": 30
+        },
+        "query_processors": [
+            "AdaptiveQueryProcessor"
+        ],
+        "query_mappings": "",
+        "result_grouping_field": "",
+        "result_processors": [
+            "MappingResultProcessor",
+            "DateFinderResultProcessor",
+            "CosineRelevancyResultProcessor"
+        ],
+        "response_mappings": "FOUND=total_results,RESULTS=results",
+        "result_mappings": "title=title,url=url,body=snippet,date_published=date,author=publisher,site_name,NO_PAYLOAD",
+        "results_per_query": 10,
+        "credentials": "X-Api-Key=<your-TinyFish-API-key>",
+        "eval_credentials": "",
+        "tags": [
+            "TinyFish",
+            "News",
+            "Search"
+        ]
+    }
+]
