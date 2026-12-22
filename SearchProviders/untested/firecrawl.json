@@ -1,0 +1,37 @@
+{
+    "name": "Web - Firecrawl",
+    "active": false,
+    "default": false,
+    "connector": "RequestsPost",
+    "url": "https://api.firecrawl.dev/v2/search",
+    "query_template": "{url}",
+    "post_query_template": {
+        "query": "{query_string}",
+        "limit": 10,
+        "sources": [
+            "web"
+        ],
+        "origin": "swirl-search"
+    },
+    "http_request_headers": {},
+    "query_processors": [
+        "AdaptiveQueryProcessor"
+    ],
+    "query_mappings": "NOT_CHAR=-,NO_URL_ENCODE",
+    "result_grouping_field": "",
+    "result_processors": [
+        "MappingResultProcessor",
+        "DateFinderResultProcessor",
+        "CosineRelevancyResultProcessor"
+    ],
+    "response_mappings": "RESULTS=data.web",
+    "result_mappings": "title=title,url=url,body=description,NO_PAYLOAD",
+    "results_per_query": 10,
+    "credentials": "bearer=<your-Firecrawl-API-key>",
+    "eval_credentials": "",
+    "tags": [
+        "Firecrawl",
+        "Web",
+        "Search"
+    ]
+}
