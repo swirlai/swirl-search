@@ -356,15 +356,6 @@ jobs:
               --provenance=mode=max \
               --push .
 
-        - name: Update the Docker Repo Description
-          if: github.ref == 'refs/heads/main'
-          uses: peter-evans/dockerhub-description@v5
-          with:
-            username: ${{ secrets.SBS_DOCKER_USER }}
-            password: ${{ secrets.SBS_DOCKER_PAT }}
-            repository: swirlai/swirl-search
-            enable-url-completion: true
-
         - name: Upload Log Files
           if: always()
           uses: actions/upload-artifact@v7
