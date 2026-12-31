@@ -8,8 +8,7 @@
         "query_template": "{url}?query={query_string}",
         "post_query_template": "{}",
         "http_request_headers": {
-            "Accept": "application/json",
-            "X-TF-Client-Name": "swirl"
+            "Accept": "application/json"
         },
         "page_fetch_config_json": {
             "cache": "false",
@@ -48,8 +47,7 @@
         "query_template": "{url}?query={query_string}&domain_type=news",
         "post_query_template": "{}",
         "http_request_headers": {
-            "Accept": "application/json",
-            "X-TF-Client-Name": "swirl"
+            "Accept": "application/json"
         },
         "page_fetch_config_json": {
             "cache": "false",
