@@ -73,6 +73,7 @@ class SearchProvider(models.Model):
         ('GenAI', 'Generative AI'),
         ('RequestsGet', 'HTTP/GET returning JSON'),
         ('RequestsPost', 'HTTP/POST returning JSON'),
+        ('ContextDev', 'Context Web Search'),
         ('Elastic', 'Elasticsearch Query String'),
         ('OpenSearch', 'OpenSearch Query String'),
         ('QdrantDB', 'QdrantDB'),
