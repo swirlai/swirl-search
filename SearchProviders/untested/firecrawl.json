@@ -10,8 +10,7 @@
         "limit": 10,
         "sources": [
             "web"
-        ],
-        "origin": "swirl-search"
+        ]
     },
     "http_request_headers": {},
     "query_processors": [
