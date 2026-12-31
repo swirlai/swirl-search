@@ -637,13 +637,13 @@ class LenLimitingResultProcessorTest(GeneralRequestAPITestCase):
 
     def _get_provider_data(self):
         return     {
-        "name": "Articles (web/YouTrack.cloud)",
+        "name": "Articles (web/tickets.example.com)",
         "owner": "admin",
         "shared": True,
         "active": True,
         "default": True,
         "connector": "RequestsGet",
-        "url": "https://swirl.youtrack.cloud/api/articles?fields=idReadable,reporter(fullName),summary,content,attachments(name),project(name),parentArticle(summary),childArticles(summary),created,updatedBy(fullName),comments(text)",
+        "url": "https://tickets.example.com/api/articles?fields=idReadable,reporter(fullName),summary,content,attachments(name),project(name),parentArticle(summary),childArticles(summary),created,updatedBy(fullName),comments(text)",
         "query_template": "{url}&query={query_string}",
         "query_processors": [
             "AdaptiveQueryProcessor"
@@ -655,9 +655,9 @@ class LenLimitingResultProcessorTest(GeneralRequestAPITestCase):
             "CosineRelevancyResultProcessor",
         ],
         "response_mappings": "",
-        "result_mappings": "title=summary,body=content,date_published=created,author=reporter.fullName,url='https://swirl.youtrack.cloud/articles/{idReadable}',project.name,attachments[*].name,parentArticle.summary,childArticles[*].summary,updatedBy.fullName,comments[*].text,NO_PAYLOAD",
+        "result_mappings": "title=summary,body=content,date_published=created,author=reporter.fullName,url='https://tickets.example.com/articles/{idReadable}',project.name,attachments[*].name,parentArticle.summary,childArticles[*].summary,updatedBy.fullName,comments[*].text,NO_PAYLOAD",
         "results_per_query": 10,
-        "credentials": "bearer=perm:c2Jz.NTQtMw==.kxnYWBWzpGV0KEOgpOeJtGTJvLMQpV",
+        "credentials": "bearer=not-a-real-token",
         "eval_credentials": "",
         "tags": [
             "Articles",
@@ -667,7 +667,7 @@ class LenLimitingResultProcessorTest(GeneralRequestAPITestCase):
     }
 
     def _get_request_api_url(self):
-        return 'https://swirl.youtrack.cloud/api/articles'
+        return 'https://tickets.example.com/api/articles'
 
     def _create_search(self):
         provider_id = self._create_provider()
@@ -707,6 +707,6 @@ class LenLimitingResultProcessorTest(GeneralRequestAPITestCase):
     def test_request_api(self):
         if self._get_connector_name() == '':
             return
-        url_pattern = re.compile(r'https://swirl\.youtrack\.cloud/api/articles.*')
+        url_pattern = re.compile(r'https://tickets\.example\.com/api/articles.*')
         responses.add(responses.GET, url_pattern, body=json.dumps(self._mock_response()).encode('utf-8'), status=200)
         result = self._run_search()
