@@ -339,6 +339,10 @@ class Requests(VerifyCertsCommon):
             is_empty_list = False
             if 'RESULTS' in mapped_response:
                 is_empty_list = 'RESULTS' in mapped_response and type(mapped_response['RESULTS']) == list and len(mapped_response['RESULTS']) == 0
+            elif 'RESULTS' in self.response_mappings and type(json_data) == dict:
+                # the provider names its result list, and an object without it has nothing
+                # found (APIs often leave an empty list out), not one result made of the whole response
+                is_empty_list = True
             else:
                 if json_data:
                     is_empty_list = False
