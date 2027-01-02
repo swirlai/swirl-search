@@ -1,0 +1,32 @@
+{
+    "name": "Web - Automatio",
+    "active": false,
+    "default": false,
+    "connector": "RequestsPost",
+    "url": "https://automatio.ai/api/v1/tools/web_search",
+    "query_template": "{url}",
+    "post_query_template": {
+        "query": "{query_string}"
+    },
+    "http_request_headers": {},
+    "query_processors": [
+        "AdaptiveQueryProcessor"
+    ],
+    "query_mappings": "NOT_CHAR=-,NO_URL_ENCODE",
+    "result_grouping_field": "",
+    "result_processors": [
+        "MappingResultProcessor",
+        "DateFinderResultProcessor",
+        "CosineRelevancyResultProcessor"
+    ],
+    "response_mappings": "RESULTS=data.results",
+    "result_mappings": "title=title,url=url,body=description,date_published=date,NO_PAYLOAD",
+    "results_per_query": 10,
+    "credentials": "bearer=<your-Automatio-API-key>",
+    "eval_credentials": "",
+    "tags": [
+        "Automatio",
+        "Web",
+        "Search"
+    ]
+}
